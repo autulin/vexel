@@ -6,6 +6,14 @@ Vexel 旨在提供专注、流畅且克制的移动端 V2EX 社区阅读体验�
 
 ---
 
+## 界面预览
+
+| 探索首页（浅色） | 帖子详情与热评（暗黑） | 成员个人主页 | 节点广场（暗黑） |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/01_explore_light.png" alt="探索首页" width="210" /> | <img src="docs/screenshots/02_topic_detail_dark.png" alt="帖子详情与热评" width="210" /> | <img src="docs/screenshots/03_member_profile_light.png" alt="成员个人主页" width="210" /> | <img src="docs/screenshots/04_nodes_dark.png" alt="节点广场" width="210" /> |
+
+---
+
 ## 核心特性
 
 ### 视觉与沉浸式阅读

@@ -60,6 +60,26 @@ cd Vexel
 ```
 或在 Android Studio 中直接打开项目根目录并运行 `app` 配置。
 
+### GitHub Actions 自动打包正式 Release APK
+
+仓库已内置 `.github/workflows/android-release.yml`，推送到 `main` 分支、打 `v*` 标签或手动触发工作流时，将自动运行单元测试、编译 R8 混淆瘦身后的签名正式包，并发布到 **GitHub Releases** 与 **Actions Artifacts**。
+
+首次使用前需在 GitHub 仓库的 **Settings → Secrets and variables → Actions** 中添加以下 3 个 Secret（签名别名需为 `upload`）：
+
+1. 生成签名证书（若已有 `.jks` 且别名为 `upload` 可跳过）：
+   ```bash
+   keytool -genkeypair -v -keystore my-upload-key.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000
+   ```
+2. 将证书转为单行 Base64：
+   ```bash
+   base64 -w 0 my-upload-key.jks   # Linux
+   base64 -i my-upload-key.jks | tr -d '\n'   # macOS
+   ```
+3. 在 GitHub Repository Secrets 中配置：
+   - `KEYSTORE_BASE64`：上一步生成的 Base64 字符串
+   - `STORE_PASSWORD`：Keystore 密码
+   - `KEY_PASSWORD`：`upload` 密钥密码
+
 ---
 
 ## 免责声明

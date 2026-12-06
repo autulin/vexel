@@ -5,7 +5,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,10 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -100,102 +97,42 @@ fun TopicSummaryCard(
     topic: TopicSummary,
     onClick: () -> Unit,
     onNodeClick: (() -> Unit)? = null,
+    onAuthorClick: ((username: String, avatarUrl: String) -> Unit)? = null,
+    showDivider: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .testTag("topic_card_${topic.id}")
-            .clip(MaterialTheme.shapes.medium)
-            .clickable(onClick = onClick),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        tonalElevation = 1.dp,
-        border = BorderStroke(
-            width = 0.75.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-        )
+            .clickable(onClick = onClick)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    UserAvatar(
-                        avatarUrl = topic.avatarUrl,
-                        username = topic.author,
-                        size = 26.dp
-                    )
-                    Text(
-                        text = topic.author.ifBlank { "匿名成员" },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (topic.lastTouchedText.isNotBlank()) {
-                        Text(
-                            text = "· ${topic.lastTouchedText}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                if (topic.nodeTitle.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .then(
-                                if (onNodeClick != null && topic.nodeName.isNotBlank()) {
-                                    Modifier.clickable(onClick = onNodeClick)
-                                } else Modifier
-                            )
-                    ) {
-                        Text(
-                            text = topic.nodeTitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (topic.isPinned) {
                     Icon(
-                        imageVector = Icons.Outlined.PushPin,
+                        imageVector = VexelIcons.PushPin,
                         contentDescription = "置顶主题",
                         tint = MaterialTheme.colorScheme.tertiary,
                         modifier = Modifier
                             .padding(top = 3.dp)
-                            .size(16.dp)
+                            .size(15.dp)
                     )
                 }
                 Text(
                     text = topic.title,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 3,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
@@ -206,61 +143,128 @@ fun TopicSummaryCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                if (topic.lastReplyBy.isNotBlank()) {
-                    Text(
-                        text = "最后回复 ${topic.lastReplyBy}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                } else {
-                    Spacer(modifier = Modifier.width(1.dp))
-                }
-
-                val highHeat = topic.replyCount >= 50
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (highHeat) {
-                        MaterialTheme.colorScheme.tertiaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 ) {
+                    val canOpenAuthor = onAuthorClick != null && topic.author.isNotBlank()
                     Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .then(
+                                if (canOpenAuthor) {
+                                    Modifier.clickable { onAuthorClick?.invoke(topic.author, topic.avatarUrl) }
+                                } else Modifier
+                            )
+                            .padding(vertical = 2.dp, horizontal = 1.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.ChatBubbleOutline,
-                            contentDescription = "回复数",
-                            modifier = Modifier.size(13.dp),
-                            tint = if (highHeat) {
-                                MaterialTheme.colorScheme.onTertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
+                        UserAvatar(
+                            avatarUrl = topic.avatarUrl,
+                            username = topic.author,
+                            size = 18.dp
                         )
                         Text(
-                            text = topic.replyCount.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (highHeat) {
-                                MaterialTheme.colorScheme.onTertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
+                            text = topic.author.ifBlank { "匿名成员" },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                    }
+                    if (topic.lastTouchedText.isNotBlank()) {
+                        Text(
+                            text = "· ${topic.lastTouchedText}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (topic.nodeTitle.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .then(
+                                    if (onNodeClick != null && topic.nodeName.isNotBlank()) {
+                                        Modifier.clickable(onClick = onNodeClick)
+                                    } else Modifier
+                                )
+                        ) {
+                            Text(
+                                text = topic.nodeTitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    val highHeat = topic.replyCount >= 50
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (highHeat) {
+                            MaterialTheme.colorScheme.tertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = VexelIcons.ChatBubbleOutline,
+                                contentDescription = "回复数",
+                                modifier = Modifier.size(12.dp),
+                                tint = if (highHeat) {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                            Text(
+                                text = topic.replyCount.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (highHeat) {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
                     }
                 }
             }
+        }
+
+        if (showDivider) {
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
+            )
         }
     }
 }
 
 @Composable
 fun TopicSkeletonList(
-    count: Int = 6,
+    count: Int = 8,
     modifier: Modifier = Modifier
 ) {
     val transition = rememberInfiniteTransition(label = "skeleton_pulse")
@@ -274,58 +278,60 @@ fun TopicSkeletonList(
         label = "skeleton_alpha"
     )
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        repeat(count) {
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+    Column(modifier = modifier.fillMaxWidth()) {
+        repeat(count) { idx ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .alpha(alpha),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp)
-                        .alpha(alpha),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .fillMaxWidth(0.92f)
+                        .height(16.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(26.dp)
+                                .size(18.dp)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                         )
                         Box(
                             modifier = Modifier
-                                .width(110.dp)
-                                .height(13.dp)
+                                .width(96.dp)
+                                .height(12.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                         )
                     }
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.92f)
-                            .height(17.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.64f)
-                            .height(17.dp)
+                            .width(68.dp)
+                            .height(16.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                     )
                 }
+            }
+            if (idx < count - 1) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
+                )
             }
         }
     }

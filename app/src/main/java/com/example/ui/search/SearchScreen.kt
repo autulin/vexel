@@ -1,6 +1,5 @@
 package com.example.ui.search
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,22 +19,20 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Tag
-import androidx.compose.material.icons.outlined.Tune
+import com.example.ui.components.VexelIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
@@ -76,7 +73,8 @@ fun SearchScreen(
     viewModel: SearchViewModel,
     chromeVisible: Boolean = true,
     onTopicClick: (topicId: Int, title: String, nodeTitle: String) -> Unit,
-    onNodeClick: (nodeName: String, nodeTitle: String) -> Unit
+    onNodeClick: (nodeName: String, nodeTitle: String) -> Unit,
+    onMemberClick: (username: String, avatarUrl: String) -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val history by viewModel.searchHistory.collectAsStateWithLifecycle()
@@ -100,7 +98,7 @@ fun SearchScreen(
                         modifier = Modifier.testTag("search_filter_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Tune,
+                            imageVector = VexelIcons.Tune,
                             contentDescription = "高级筛选"
                         )
                     }
@@ -201,7 +199,7 @@ fun SearchScreen(
                         onClick = { onNodeClick(node.name, node.title) },
                         label = { Text("直达节点 · ${node.title}") },
                         leadingIcon = {
-                            Icon(Icons.Outlined.Tag, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(VexelIcons.Tag, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
                     )
                 }
@@ -232,7 +230,7 @@ fun SearchScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             TextButton(onClick = viewModel::clearHistory) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(VexelIcons.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Text("清空")
                             }
                         }
@@ -249,7 +247,7 @@ fun SearchScreen(
                                     },
                                     label = { Text(item.query) },
                                     leadingIcon = {
-                                        Icon(Icons.Outlined.History, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Icon(VexelIcons.History, contentDescription = null, modifier = Modifier.size(15.dp))
                                     },
                                     trailingIcon = {
                                         Icon(
@@ -294,21 +292,29 @@ fun SearchScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .widthIn(max = 720.dp),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
                         item(key = "search_stats") {
                             Text(
                                 text = "共找到 ${state.totalCount} 条相关主题（耗时 ${state.tookMs} ms）",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
                             )
                         }
 
-                        items(state.results, key = { it.topicId }) { item ->
+                        itemsIndexed(state.results, key = { _, it -> it.topicId }) { index, item ->
                             SearchResultCard(
                                 item = item,
-                                onClick = { onTopicClick(item.topicId, item.title, item.nodeTitle) }
+                                showDivider = index < state.results.lastIndex,
+                                onClick = { onTopicClick(item.topicId, item.title, item.nodeTitle) },
+                                onAuthorClick = if (item.author.isNotBlank()) {
+                                    { onMemberClick(item.author, "") }
+                                } else null
                             )
                         }
 
@@ -385,50 +391,22 @@ fun SearchScreen(
 @Composable
 private fun SearchResultCard(
     item: SearchResultItem,
-    onClick: () -> Unit
+    showDivider: Boolean = true,
+    onClick: () -> Unit,
+    onAuthorClick: (() -> Unit)? = null
 ) {
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("search_result_${item.topicId}")
-            .clip(MaterialTheme.shapes.medium)
             .clickable(onClick = onClick)
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "${item.author} · ${item.createdText}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (item.nodeTitle.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
-                    ) {
-                        Text(
-                            text = item.nodeTitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-
             Text(
                 text = item.title,
                 style = MaterialTheme.typography.titleMedium,
@@ -442,28 +420,96 @@ private fun SearchResultCard(
                     text = item.snippet,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.ChatBubbleOutline,
-                    contentDescription = "回复数",
-                    modifier = Modifier.size(14.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = " ${item.replyCount} 条回复",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                ) {
+                    Text(
+                        text = item.author,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .then(if (onAuthorClick != null) Modifier.clickable(onClick = onAuthorClick) else Modifier)
+                            .padding(vertical = 2.dp)
+                    )
+                    if (item.createdText.isNotBlank()) {
+                        Text(
+                            text = "· ${item.createdText}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (item.nodeTitle.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
+                        ) {
+                            Text(
+                                text = item.nodeTitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = VexelIcons.ChatBubbleOutline,
+                                contentDescription = "回复数",
+                                modifier = Modifier.size(12.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = item.replyCount.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
             }
+        }
+
+        if (showDivider) {
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
+            )
         }
     }
 }

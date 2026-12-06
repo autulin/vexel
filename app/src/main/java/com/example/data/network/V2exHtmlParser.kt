@@ -1,5 +1,7 @@
 package com.example.data.network
 
+import com.example.data.model.MemberProfile
+import com.example.data.model.MemberReplyItem
 import com.example.data.model.TopicDetail
 import com.example.data.model.TopicReply
 import com.example.data.model.TopicSubtle
@@ -127,9 +129,15 @@ object V2exHtmlParser {
         } ?: ""
     }
 
+    private val HEART_COUNT_REGEX = Regex("[♥❤♡]\\uFE0E?\\s*(\\d+)")
+    private val STANDALONE_INT_REGEX = Regex("(?<!\\d)(\\d+)(?!\\d)")
+
     fun parseTopicDetail(topicId: Int, html: String, page: Int = 1): TopicDetail? {
         val doc = Jsoup.parse(html, "https://www.v2ex.com")
-        val header = doc.selectFirst("#Main .box .header") ?: return null
+        val header = doc.selectFirst("#Main .box .header")
+            ?: doc.selectFirst(".box .header")
+            ?: doc.selectFirst(".header")
+            ?: return null
         val title = header.selectFirst("h1")?.text()?.trim().orEmpty()
         if (title.isBlank()) return null
 
@@ -147,11 +155,14 @@ object V2exHtmlParser {
         val clicksText = Regex("(\\d+\\s*次点击)").find(grayText)?.groupValues?.getOrNull(1).orEmpty()
 
         val topicContentEl = doc.selectFirst("#Main .topic_content")
+            ?: doc.selectFirst(".box .topic_content")
+            ?: doc.selectFirst(".topic_content")
         val contentHtml = topicContentEl?.html().orEmpty()
         val contentPlain = extractFormattedText(topicContentEl)
         val contentImages = extractImages(topicContentEl)
 
-        val subtles = doc.select("#Main .subtle").mapIndexed { index, el ->
+        val subtleEls = doc.select("#Main .subtle").ifEmpty { doc.select(".subtle") }
+        val subtles = subtleEls.mapIndexed { index, el ->
             val subtleHeader = el.selectFirst("span.fade")?.text()?.trim().orEmpty()
             val subtleBody = el.selectFirst(".topic_content")
             TopicSubtle(
@@ -163,20 +174,27 @@ object V2exHtmlParser {
             )
         }
 
-        val replies = doc.select("#Main .cell[id^=r_]").mapNotNull { cell ->
-            val replyId = cell.id().removePrefix("r_").toLongOrNull() ?: return@mapNotNull null
-            val floor = cell.selectFirst("span.no")?.text()?.trim()?.toIntOrNull() ?: 0
-            val replyAuthor = cell.selectFirst("strong a.dark")?.text()?.trim().orEmpty()
+        val replyCells = doc.select("#Main .cell[id^=r_]")
+            .ifEmpty { doc.select(".cell[id^=r_], div[id^=r_]") }
+        val replies = replyCells.mapIndexedNotNull { idx, cell ->
+            val replyId = cell.id().removePrefix("r_").toLongOrNull() ?: return@mapIndexedNotNull null
+            val floor = cell.selectFirst("span.no")?.text()?.trim()?.toIntOrNull()
+                ?: ((page - 1) * 100 + idx + 1)
+            val replyAuthor = cell.selectFirst("strong a.dark")?.text()?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: cell.selectFirst("strong a[href^=/member/]")?.text()?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                ?: cell.selectFirst("a[href^=/member/]")?.attr("href")
+                    ?.let { MEMBER_REGEX.find(it)?.groupValues?.getOrNull(1) }
+                ?: ""
             val replyAvatar = normalizeUrl(cell.selectFirst("img.avatar")?.attr("src"))
             val replyBodyEl = cell.selectFirst("div.reply_content")
             val replyHtml = replyBodyEl?.html().orEmpty()
             val replyPlain = extractFormattedText(replyBodyEl)
             val replyImages = extractImages(replyBodyEl)
-            val replyTime = cell.selectFirst("span.ago")?.text()?.trim().orEmpty()
-            val thanksText = cell.selectFirst("span.small.fade")?.text()?.trim().orEmpty()
-            val thanksCount = Regex("(\\d+)").find(thanksText)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
-            val isThanked = cell.selectFirst(".thank_area.thanked") != null ||
-                cell.selectFirst("span.thanked") != null
+            val replyTime = extractReplyTime(cell)
+            val thanksCount = extractReplyThanksCount(cell)
+            val isThanked = extractReplyIsThanked(cell)
 
             val mentioned = LinkedHashSet<String>()
             replyBodyEl?.select("a[href^=/member/]")?.forEach { a ->
@@ -239,6 +257,213 @@ object V2exHtmlParser {
             isFavorited = isFavorited,
             favoriteToken = favToken,
             isThanked = isThanked
+        )
+    }
+
+    private fun extractReplyTime(cell: Element): String {
+        val ago = cell.selectFirst("span.ago")?.text()?.trim()
+        if (!ago.isNullOrBlank()) return ago
+        val fadeSpans = cell.select("span.fade, span.small")
+            .filter { el -> el.closest(".reply_content") == null && !el.hasClass("no") }
+        return fadeSpans.firstNotNullOfOrNull { span ->
+            val text = span.text().trim()
+            val looksLikeTime = text.contains("前") || text.contains("刚刚") ||
+                text.contains("ago", ignoreCase = true) ||
+                Regex("^\\d{4}-\\d{2}-\\d{2}").containsMatchIn(text)
+            if (looksLikeTime && !containsHeartMarker(span)) text else null
+        }.orEmpty()
+    }
+
+    internal fun extractReplyThanksCount(cell: Element): Int {
+        // Inspect all metadata spans outside .reply_content, excluding floor badge (.no) and timestamp (.ago)
+        val candidateSpans = cell.select("span")
+            .filter { span ->
+                span.closest(".reply_content") == null &&
+                    !span.hasClass("no") &&
+                    !span.hasClass("ago")
+            }
+
+        // Pass 1: Highest confidence — explicit heart glyph, heart <img>, or heart icon inside the span
+        for (span in candidateSpans) {
+            val text = span.text().trim()
+            HEART_COUNT_REGEX.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { count ->
+                if (count > 0) return count
+            }
+            if (hasHeartChildIcon(span)) {
+                STANDALONE_INT_REGEX.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { count ->
+                    if (count > 0) return count
+                }
+            }
+        }
+
+        // Pass 2: Heart <img> / icon placed outside a <span> (inspect its immediate parent element)
+        val heartIcons = cell.select("img[src*=heart], img[alt*=♥], img[alt*=❤], i[class*=heart], svg[class*=heart]")
+            .filter { it.closest(".reply_content") == null }
+        for (icon in heartIcons) {
+            val parentText = icon.parent()?.text()?.trim().orEmpty()
+            STANDALONE_INT_REGEX.find(parentText)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { count ->
+                if (count > 0) return count
+            }
+        }
+
+        // Pass 3: CSS ::before heart style where <span class="small fade"> contains only a positive integer
+        for (span in candidateSpans) {
+            if (span.hasClass("fade") && span.closest(".fr") == null) {
+                val text = span.text().trim()
+                if (Regex("^\\d+$").matches(text)) {
+                    text.toIntOrNull()?.let { count -> if (count > 0) return count }
+                }
+            }
+        }
+
+        return 0
+    }
+
+    private fun containsHeartMarker(element: Element): Boolean {
+        val text = element.text()
+        return text.contains('♥') || text.contains('❤') || text.contains('♡') || hasHeartChildIcon(element)
+    }
+
+    private fun hasHeartChildIcon(element: Element): Boolean {
+        if (element.selectFirst("i[class*=heart], svg[class*=heart]") != null) return true
+        return element.select("img").any { img ->
+            val src = img.attr("src").lowercase()
+            val alt = img.attr("alt")
+            src.contains("heart") || alt.contains('♥') || alt.contains('❤') || alt.contains("heart", ignoreCase = true)
+        }
+    }
+
+    private fun extractReplyIsThanked(cell: Element): Boolean {
+        if (cell.selectFirst(".thank_area.thanked") != null) return true
+        if (cell.selectFirst("span.thanked") != null) return true
+        val thankAreaText = cell.selectFirst(".thank_area")?.text().orEmpty()
+        return thankAreaText.contains("感谢已发送") ||
+            thankAreaText.contains("已感谢") ||
+            thankAreaText.contains("Thanked", ignoreCase = true)
+    }
+
+    fun parseMemberProfile(requestedUsername: String, html: String): MemberProfile? {
+        val doc = Jsoup.parse(html, "https://www.v2ex.com")
+        val main = doc.selectFirst("#Main") ?: doc.body()
+        val firstBox = main.selectFirst(".box") ?: return null
+        val h1Name = firstBox.selectFirst("h1")?.text()?.trim().orEmpty()
+        if (h1Name.isBlank()) return null
+
+        val username = h1Name.ifBlank { requestedUsername }
+        val avatar = normalizeUrl(firstBox.selectFirst("img.avatar")?.attr("src"))
+        val tagline = firstBox.selectFirst("span.bigger")?.text()?.trim().orEmpty()
+        val isOnline = firstBox.selectFirst(".online") != null
+
+        val graySpans = firstBox.select("span.gray").map { it.text().trim() }
+        val metaLine = graySpans.firstOrNull {
+            it.contains("号会员") || it.contains("加入于") || it.contains("Member", ignoreCase = true)
+        }.orEmpty()
+        val memberNumber = Regex("V2EX\\s*第\\s*(\\d+)\\s*号会员").find(metaLine)?.groupValues?.getOrNull(1)
+            ?.let { "第 $it 号会员" }
+            .orEmpty()
+        val joinedText = Regex("加入于\\s*([0-9\\-: ]+)").find(metaLine)?.groupValues?.getOrNull(1)?.trim()
+            ?.substringBefore(" ")
+            ?.let { "加入于 $it" }
+            .orEmpty()
+
+        val bioCell = firstBox.select(".cell").firstOrNull { cell ->
+            cell.selectFirst("h1") == null &&
+                cell.selectFirst(".widgets") == null &&
+                cell.selectFirst("a.social_label") == null &&
+                cell.text().trim().isNotBlank() &&
+                !cell.text().contains("号会员")
+        }
+        val bio = extractFormattedText(bioCell)
+
+        var website = ""
+        var github = ""
+        var location = ""
+        firstBox.select("a.social_label").forEach { link ->
+            val href = link.attr("href").trim()
+            val label = link.text().trim()
+            val imgSrc = link.selectFirst("img")?.attr("src").orEmpty().lowercase()
+            when {
+                href.contains("github.com", ignoreCase = true) || imgSrc.contains("github") -> {
+                    github = label.ifBlank { href.substringAfterLast("/") }
+                }
+                href.contains("google.com/maps", ignoreCase = true) || imgSrc.contains("location") -> {
+                    location = label
+                }
+                website.isBlank() && (href.startsWith("http://") || href.startsWith("https://")) &&
+                    !href.contains("twitter.com", ignoreCase = true) &&
+                    !Regex("^https?://(?:www\\.)?x\\.com(?:/|$)", RegexOption.IGNORE_CASE).containsMatchIn(href) -> {
+                    website = href
+                }
+            }
+        }
+
+        val followRegex = Regex("(/(?:un)?follow/\\d+\\?[^'\"\\s)]+)")
+        val followOnClick = firstBox.select("input[onclick*=follow], a[href*=follow]").firstNotNullOfOrNull { el ->
+            val onclick = el.attr("onclick")
+            val href = el.attr("href")
+            followRegex.find(onclick)?.groupValues?.getOrNull(1)
+                ?: followRegex.find(href)?.groupValues?.getOrNull(1)
+        }
+        val isFollowing = followOnClick?.startsWith("/unfollow/") == true
+
+        val topicsHidden = html.contains("主题列表被隐藏") ||
+            html.contains("hidden", ignoreCase = true) && main.select(".cell.item").isEmpty() && html.contains("设置")
+
+        val topics = main.select(".cell.item").mapNotNull { cell ->
+            parseTopicCell(cell)?.let { summary ->
+                if (summary.author.isBlank()) {
+                    summary.copy(author = username, avatarUrl = summary.avatarUrl.ifBlank { avatar })
+                } else {
+                    summary.copy(avatarUrl = summary.avatarUrl.ifBlank { avatar })
+                }
+            }
+        }
+
+        val replies = main.select(".dock_area").mapNotNull { dock ->
+            val topicAnchor = dock.selectFirst("a[href^=/t/]") ?: return@mapNotNull null
+            val topicId = TOPIC_ID_REGEX.find(topicAnchor.attr("href"))?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: return@mapNotNull null
+            val topicTitle = topicAnchor.text().trim()
+            if (topicTitle.isBlank()) return@mapNotNull null
+
+            val topicAuthor = dock.selectFirst("a[href^=/member/]")?.text()?.trim().orEmpty()
+            val nodeAnchor = dock.selectFirst("a[href^=/go/]")
+            val nodeName = nodeAnchor?.attr("href")?.let { NODE_NAME_REGEX.find(it)?.groupValues?.getOrNull(1) }.orEmpty()
+            val nodeTitle = nodeAnchor?.text()?.trim().orEmpty().ifBlank { nodeName }
+            val replyTime = dock.selectFirst(".fr span.fade")?.text()?.trim()
+                ?: dock.selectFirst("span.fade")?.text()?.trim().orEmpty()
+
+            val nextSibling = dock.nextElementSibling()
+            val replyContentEl = nextSibling?.selectFirst(".reply_content") ?: nextSibling
+            val replyContent = extractFormattedText(replyContentEl)
+
+            MemberReplyItem(
+                topicId = topicId,
+                topicTitle = topicTitle,
+                topicAuthor = topicAuthor,
+                nodeName = nodeName,
+                nodeTitle = nodeTitle,
+                replyTimeText = replyTime,
+                replyContent = replyContent
+            )
+        }
+
+        return MemberProfile(
+            username = username,
+            avatarUrl = avatar,
+            memberNumber = memberNumber,
+            joinedText = joinedText,
+            tagline = tagline,
+            bio = bio,
+            website = website,
+            github = github,
+            location = location,
+            isOnline = isOnline,
+            isFollowing = isFollowing,
+            followPath = followOnClick,
+            topicsHidden = topicsHidden,
+            topics = topics,
+            replies = replies
         )
     }
 

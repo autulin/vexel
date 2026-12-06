@@ -24,14 +24,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.ContentPaste
-import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Security
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
+import com.example.ui.components.VexelIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -187,7 +183,7 @@ fun LoginScreen(
                                     trailingIcon = {
                                         IconButton(onClick = { passwordVisible = !passwordVisible }) {
                                             Icon(
-                                                imageVector = if (passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                                imageVector = if (passwordVisible) VexelIcons.VisibilityOff else VexelIcons.Visibility,
                                                 contentDescription = "切换密码可见"
                                             )
                                         }
@@ -293,7 +289,7 @@ fun LoginScreen(
                                         .testTag("login_webview_fallback_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.Language,
+                                        imageVector = VexelIcons.Language,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -315,7 +311,7 @@ fun LoginScreen(
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = Icons.Outlined.Security,
+                                            imageVector = VexelIcons.Security,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                             modifier = Modifier.size(32.dp)
@@ -348,7 +344,7 @@ fun LoginScreen(
                                                 viewModel.updateTwoFactorCode(sixDigits)
                                             }
                                         ) {
-                                            Icon(Icons.Outlined.ContentPaste, contentDescription = "粘贴验证码")
+                                            Icon(VexelIcons.ContentPaste, contentDescription = "粘贴验证码")
                                         }
                                     },
                                     keyboardOptions = KeyboardOptions(

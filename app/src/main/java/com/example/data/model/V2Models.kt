@@ -98,7 +98,36 @@ data class TopicDetail(
     val isFavorited: Boolean = false,
     val favoriteToken: String? = null,
     val isThanked: Boolean = false,
-    val isFromCache: Boolean = false
+    val isFromCache: Boolean = false,
+    val isPartialApiFallback: Boolean = false
+)
+
+data class MemberReplyItem(
+    val topicId: Int,
+    val topicTitle: String,
+    val topicAuthor: String = "",
+    val nodeName: String = "",
+    val nodeTitle: String = "",
+    val replyTimeText: String = "",
+    val replyContent: String = ""
+)
+
+data class MemberProfile(
+    val username: String,
+    val avatarUrl: String = "",
+    val memberNumber: String = "",
+    val joinedText: String = "",
+    val tagline: String = "",
+    val bio: String = "",
+    val website: String = "",
+    val github: String = "",
+    val location: String = "",
+    val isOnline: Boolean = false,
+    val isFollowing: Boolean = false,
+    val followPath: String? = null,
+    val topicsHidden: Boolean = false,
+    val topics: List<TopicSummary> = emptyList(),
+    val replies: List<MemberReplyItem> = emptyList()
 )
 
 data class V2Node(

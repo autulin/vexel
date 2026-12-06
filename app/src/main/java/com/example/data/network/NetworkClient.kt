@@ -1,7 +1,6 @@
 package com.example.data.network
 
 import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
@@ -18,10 +17,25 @@ object NetworkClient {
     fun createOkHttpClient(cookieJar: PersistentCookieJar): OkHttpClient {
         val headerInterceptor = Interceptor { chain ->
             val original = chain.request()
+            val path = original.url.encodedPath
+            val isApiRequest = path.startsWith("/api/")
+            val isAssetRequest = path.startsWith("/_captcha") || path.startsWith("/static/")
             val req = original.newBuilder()
                 .header("User-Agent", DESKTOP_USER_AGENT)
                 .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
                 .apply {
+                    if (original.header("Accept") == null) {
+                        when {
+                            isApiRequest -> header("Accept", "application/json, text/plain, */*")
+                            !isAssetRequest -> {
+                                header(
+                                    "Accept",
+                                    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"
+                                )
+                                header("Upgrade-Insecure-Requests", "1")
+                            }
+                        }
+                    }
                     if (original.header("Referer") == null && original.url.host.contains("v2ex.com")) {
                         header("Referer", V2EX_BASE_URL)
                     }
@@ -41,9 +55,7 @@ object NetworkClient {
             .build()
     }
 
-    fun createMoshi(): Moshi = Moshi.Builder()
-        .addLast(KotlinJsonAdapterFactory())
-        .build()
+    fun createMoshi(): Moshi = Moshi.Builder().build()
 
     fun createV2exApi(client: OkHttpClient, moshi: Moshi): V2exPublicApiService =
         Retrofit.Builder()

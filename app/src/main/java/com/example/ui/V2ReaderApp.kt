@@ -8,14 +8,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.outlined.Explore
-import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
+import com.example.ui.components.VexelIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -58,10 +55,13 @@ import com.example.ui.compose.CreateTopicScreen
 import com.example.ui.compose.CreateTopicViewModel
 import com.example.ui.feed.ExploreScreen
 import com.example.ui.feed.FeedViewModel
+import com.example.ui.member.MemberProfileScreen
+import com.example.ui.member.MemberProfileViewModel
 import com.example.ui.navigation.BrowseHistoryRoute
 import com.example.ui.navigation.CreateTopicRoute
 import com.example.ui.navigation.ExploreRoute
 import com.example.ui.navigation.LoginRoute
+import com.example.ui.navigation.MemberProfileRoute
 import com.example.ui.navigation.NodeTopicsRoute
 import com.example.ui.navigation.NodesRoute
 import com.example.ui.navigation.ProfileRoute
@@ -129,8 +129,8 @@ fun V2ReaderApp(container: AppContainer) {
 
     val topLevelItems = remember {
         listOf(
-            TopLevelNavItem(ExploreRoute, R.string.nav_explore, Icons.Filled.Explore, Icons.Outlined.Explore, "nav_explore"),
-            TopLevelNavItem(NodesRoute, R.string.nav_nodes, Icons.Filled.GridView, Icons.Outlined.GridView, "nav_nodes"),
+            TopLevelNavItem(ExploreRoute, R.string.nav_explore, VexelIcons.ExploreFilled, VexelIcons.ExploreOutlined, "nav_explore"),
+            TopLevelNavItem(NodesRoute, R.string.nav_nodes, VexelIcons.GridViewFilled, VexelIcons.GridViewOutlined, "nav_nodes"),
             TopLevelNavItem(SearchRoute, R.string.nav_search, Icons.Filled.Search, Icons.Outlined.Search, "nav_search"),
             TopLevelNavItem(ProfileRoute, R.string.nav_profile, Icons.Filled.Person, Icons.Outlined.Person, "nav_profile")
         )
@@ -246,6 +246,9 @@ fun V2ReaderApp(container: AppContainer) {
                                 onNodeClick = { name, title ->
                                     navController.navigate(NodeTopicsRoute(name, title))
                                 },
+                                onMemberClick = { username, avatar ->
+                                    navController.navigate(MemberProfileRoute(username, avatar))
+                                },
                                 onSearchClick = { navigateTopLevel(SearchRoute) },
                                 onCreateTopicClick = {
                                     navController.navigate(CreateTopicRoute())
@@ -274,6 +277,9 @@ fun V2ReaderApp(container: AppContainer) {
                                 },
                                 onNodeClick = { name, title ->
                                     navController.navigate(NodeTopicsRoute(name, title))
+                                },
+                                onMemberClick = { username, avatar ->
+                                    navController.navigate(MemberProfileRoute(username, avatar))
                                 }
                             )
                         }
@@ -305,6 +311,9 @@ fun V2ReaderApp(container: AppContainer) {
                                 onNodeClick = { name, title ->
                                     navController.navigate(NodeTopicsRoute(name, title))
                                 },
+                                onMemberClick = { username, avatar ->
+                                    navController.navigate(MemberProfileRoute(username, avatar))
+                                },
                                 onLoginClick = { navController.navigate(LoginRoute) }
                             )
                         }
@@ -326,6 +335,9 @@ fun V2ReaderApp(container: AppContainer) {
                                     navController.navigate(
                                         TopicDetailRoute(topic.id, topic.title, topic.nodeTitle)
                                     )
+                                },
+                                onMemberClick = { username, avatar ->
+                                    navController.navigate(MemberProfileRoute(username, avatar))
                                 },
                                 onCreateInNode = { name, title ->
                                     navController.navigate(CreateTopicRoute(name, title))
@@ -394,6 +406,28 @@ fun V2ReaderApp(container: AppContainer) {
                                 onBack = { navController.popBackStack() },
                                 onTopicClick = { id, title, nodeTitle ->
                                     navController.navigate(TopicDetailRoute(id, title, nodeTitle))
+                                }
+                            )
+                        }
+
+                        composable<MemberProfileRoute> { backStackEntry ->
+                            val route = backStackEntry.toRoute<MemberProfileRoute>()
+                            val memberViewModel: MemberProfileViewModel = viewModel(
+                                key = "member_${route.username}",
+                                factory = MemberProfileViewModel.factory(
+                                    username = route.username,
+                                    initialAvatarUrl = route.initialAvatarUrl,
+                                    repo = container.topicRepository
+                                )
+                            )
+                            MemberProfileScreen(
+                                viewModel = memberViewModel,
+                                onBack = { navController.popBackStack() },
+                                onTopicClick = { id, title, nodeTitle ->
+                                    navController.navigate(TopicDetailRoute(id, title, nodeTitle))
+                                },
+                                onNodeClick = { name, title ->
+                                    navController.navigate(NodeTopicsRoute(name, title))
                                 }
                             )
                         }

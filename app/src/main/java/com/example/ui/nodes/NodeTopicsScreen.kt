@@ -10,12 +10,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.StarBorder
+import com.example.ui.components.VexelIcons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -55,6 +55,7 @@ fun NodeTopicsScreen(
     viewModel: NodeTopicsViewModel,
     onBack: () -> Unit,
     onTopicClick: (TopicSummary) -> Unit,
+    onMemberClick: (username: String, avatarUrl: String) -> Unit,
     onCreateInNode: (nodeName: String, nodeTitle: String) -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -97,7 +98,7 @@ fun NodeTopicsScreen(
                             modifier = Modifier.testTag("node_favorite_button")
                         ) {
                             Icon(
-                                imageVector = if (state.isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                imageVector = if (state.isFavorite) Icons.Filled.Star else VexelIcons.StarBorder,
                                 contentDescription = if (state.isFavorite) "取消收藏" else "收藏节点",
                                 tint = if (state.isFavorite) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
                             )
@@ -149,13 +150,14 @@ fun NodeTopicsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 720.dp),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 92.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            contentPadding = PaddingValues(bottom = 84.dp)
                         ) {
-                            items(state.topics, key = { it.id }) { topic ->
+                            itemsIndexed(state.topics, key = { _, it -> it.id }) { index, topic ->
                                 TopicSummaryCard(
                                     topic = topic,
-                                    onClick = { onTopicClick(topic) }
+                                    showDivider = index < state.topics.lastIndex,
+                                    onClick = { onTopicClick(topic) },
+                                    onAuthorClick = onMemberClick
                                 )
                             }
                             item(key = "load_more") {

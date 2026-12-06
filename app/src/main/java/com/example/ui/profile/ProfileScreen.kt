@@ -25,16 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.outlined.Logout
-import androidx.compose.material.icons.outlined.CleaningServices
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.EventAvailable
-import androidx.compose.material.icons.outlined.FormatSize
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.NotificationsActive
-import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Verified
+import com.example.ui.components.VexelIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -128,7 +119,7 @@ fun ProfileScreen(
                 item(key = "reading_section") {
                     SectionCard(title = "阅读记录与离线缓存") {
                         SettingsActionRow(
-                            icon = Icons.Outlined.History,
+                            icon = VexelIcons.History,
                             title = "浏览历史",
                             subtitle = "最近阅读的 ${history.size} 篇主题",
                             onClick = onOpenHistory,
@@ -136,7 +127,7 @@ fun ProfileScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         SettingsActionRow(
-                            icon = Icons.Outlined.CleaningServices,
+                            icon = VexelIcons.CleaningServices,
                             title = "清理离线缓存",
                             subtitle = "当前已缓存 $cachedCount 篇主题正文与回复（断网可读）",
                             onClick = viewModel::clearOfflineCache,
@@ -148,7 +139,7 @@ fun ProfileScreen(
                 item(key = "checkin_section") {
                     SectionCard(title = "每日自动签到") {
                         SettingsToggleRow(
-                            icon = Icons.Outlined.EventAvailable,
+                            icon = VexelIcons.EventAvailable,
                             title = "启动时自动签到",
                             subtitle = "每次打开应用检测并静默领取当日铜币奖励",
                             checked = prefs.autoCheckInOnLaunch,
@@ -157,7 +148,7 @@ fun ProfileScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         SettingsToggleRow(
-                            icon = Icons.Outlined.Schedule,
+                            icon = VexelIcons.Schedule,
                             title = "每日后台自动签到",
                             subtitle = "通过系统 WorkManager 在联网时自动后台续签",
                             checked = prefs.dailyBackgroundCheckIn,
@@ -166,7 +157,7 @@ fun ProfileScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         SettingsToggleRow(
-                            icon = Icons.Outlined.NotificationsActive,
+                            icon = VexelIcons.NotificationsActive,
                             title = "后台签到成功提醒",
                             subtitle = "仅在后台成功领取每日奖励时发送轻量通知",
                             checked = prefs.checkInNotifications,
@@ -193,7 +184,7 @@ fun ProfileScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.DarkMode,
+                                    imageVector = VexelIcons.DarkMode,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary
                                 )
@@ -217,7 +208,7 @@ fun ProfileScreen(
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                             SettingsToggleRow(
-                                icon = Icons.Outlined.Palette,
+                                icon = VexelIcons.Palette,
                                 title = "Material You 动态取色",
                                 subtitle = "根据系统壁纸自动融合高雅阅读色板",
                                 checked = prefs.dynamicColor,
@@ -228,7 +219,7 @@ fun ProfileScreen(
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         SettingsToggleRow(
-                            icon = Icons.Outlined.DarkMode,
+                            icon = VexelIcons.DarkMode,
                             title = "纯黑 AMOLED 暗黑模式",
                             subtitle = "在深色模式下使用纯黑背景以降低 OLED 屏幕功耗",
                             checked = prefs.amoledDark,
@@ -251,7 +242,7 @@ fun ProfileScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.FormatSize,
+                                        imageVector = VexelIcons.FormatSize,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary
                                     )
@@ -382,7 +373,7 @@ private fun AccountHeroCard(
                             )
                         } else {
                             Icon(
-                                imageVector = if (session.checkedInToday) Icons.Outlined.Verified else Icons.Outlined.EventAvailable,
+                                imageVector = if (session.checkedInToday) VexelIcons.Verified else VexelIcons.EventAvailable,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -397,7 +388,7 @@ private fun AccountHeroCard(
                         modifier = Modifier.testTag("profile_logout_button")
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.Logout,
+                            imageVector = VexelIcons.Logout,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )

@@ -1,7 +1,6 @@
 package com.example.ui.topic
 
 import android.content.Intent
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -33,20 +32,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.outlined.AlternateEmail
-import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material3.AssistChip
+import com.example.ui.components.VexelIcons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,6 +64,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -102,6 +96,7 @@ fun TopicDetailScreen(
     isLoggedIn: Boolean,
     onBack: () -> Unit,
     onNodeClick: (nodeName: String, nodeTitle: String) -> Unit,
+    onMemberClick: (username: String, avatarUrl: String) -> Unit,
     onLoginClick: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -182,7 +177,7 @@ fun TopicDetailScreen(
                             modifier = Modifier.testTag("topic_favorite_button")
                         ) {
                             Icon(
-                                imageVector = if (detail.isFavorited) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                imageVector = if (detail.isFavorited) VexelIcons.BookmarkFilled else VexelIcons.BookmarkBorder,
                                 contentDescription = if (detail.isFavorited) "取消收藏" else "收藏主题",
                                 tint = if (detail.isFavorited) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                             )
@@ -252,36 +247,29 @@ fun TopicDetailScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 760.dp),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 8.dp,
-                                bottom = 28.dp
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            contentPadding = PaddingValues(bottom = 24.dp)
                         ) {
                             if (detail.isFromCache) {
                                 item(key = "offline_notice") {
-                                    Surface(
-                                        shape = MaterialTheme.shapes.small,
-                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                                        modifier = Modifier.fillMaxWidth()
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f))
+                                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.CloudOff,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Text(
-                                                text = "当前正在阅读本地离线缓存",
-                                                style = MaterialTheme.typography.bodySmall
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = VexelIcons.CloudOff,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp),
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                        Text(
+                                            text = "当前正在阅读本地离线缓存",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
                                     }
                                 }
                             }
@@ -289,37 +277,46 @@ fun TopicDetailScreen(
                             item(key = "topic_article") {
                                 TopicArticleHeaderAndBody(
                                     detail = detail,
+                                    onAuthorClick = {
+                                        if (detail.author.isNotBlank()) {
+                                            onMemberClick(detail.author, detail.avatarUrl)
+                                        }
+                                    },
                                     onImageClick = { images, idx -> lightboxState = images to idx }
                                 )
                             }
 
                             if (detail.subtles.isNotEmpty()) {
                                 items(detail.subtles, key = { "subtle_${it.index}" }) { subtle ->
-                                    Surface(
-                                        shape = MaterialTheme.shapes.medium,
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        border = BorderStroke(
-                                            0.75.dp,
-                                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)
-                                        ),
-                                        modifier = Modifier.fillMaxWidth()
+                                    val accentColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.7f)
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                                            .drawBehind {
+                                                val stroke = 2.5.dp.toPx()
+                                                drawLine(
+                                                    color = accentColor,
+                                                    start = Offset(stroke / 2f, 2.dp.toPx()),
+                                                    end = Offset(stroke / 2f, size.height - 2.dp.toPx()),
+                                                    strokeWidth = stroke
+                                                )
+                                            }
+                                            .padding(start = 10.dp, top = 2.dp, bottom = 4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Column(
-                                            modifier = Modifier.padding(14.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Text(
-                                                text = subtle.headerText.ifBlank { "第 ${subtle.index} 条附言" },
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.tertiary,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                            FormattedContentBlock(
-                                                text = subtle.contentPlain,
-                                                images = subtle.images,
-                                                onImageClick = { imgs, idx -> lightboxState = imgs to idx }
-                                            )
-                                        }
+                                        Text(
+                                            text = subtle.headerText.ifBlank { "第 ${subtle.index} 条附言" },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.tertiary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        FormattedContentBlock(
+                                            text = subtle.contentPlain,
+                                            images = subtle.images,
+                                            isReply = true,
+                                            onImageClick = { imgs, idx -> lightboxState = imgs to idx }
+                                        )
                                     }
                                 }
                             }
@@ -327,35 +324,47 @@ fun TopicDetailScreen(
                             item(key = "replies_toolbar") {
                                 RepliesControlToolbar(
                                     totalCount = detail.replies.size,
+                                    thankedCount = state.thankedReplyCount,
                                     onlyOp = state.onlyOp,
                                     sortMode = state.sortMode,
+                                    isPartialApiFallback = detail.isPartialApiFallback,
+                                    hasAnyMentions = state.hasAnyMentions,
                                     onToggleOnlyOp = viewModel::toggleOnlyOp,
-                                    onSelectSort = viewModel::setSortMode
+                                    onSelectSort = viewModel::setSortMode,
+                                    onRetryFullLoad = { viewModel.loadTopic(page = detail.currentPage, isRefresh = true) }
                                 )
                             }
 
                             if (displayedReplies.isEmpty()) {
                                 item(key = "empty_replies") {
-                                    Surface(
-                                        shape = MaterialTheme.shapes.medium,
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = if (state.onlyOp) "楼主暂未在此页发表回复" else "暂无回复，来抢沙发吧",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(24.dp)
-                                        )
-                                    }
+                                    Text(
+                                        text = if (state.onlyOp) "楼主暂未在此页发表回复" else "暂无回复，来抢沙发吧",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 24.dp)
+                                    )
                                 }
                             } else {
-                                items(displayedReplies, key = { it.id }) { reply ->
-                                    ReplyCard(
+                                val mentionCounts = state.replyMentionCounts
+                                val hotIds = state.hotReplyIds
+                                val isPopularMode = state.sortMode == ReplySortMode.POPULAR
+                                itemsIndexed(displayedReplies, key = { _, item -> item.id }) { index, reply ->
+                                    ReplyItemRow(
                                         reply = reply,
                                         isHighlighted = state.highlightedFloor == reply.floor,
+                                        isPopularMode = isPopularMode,
+                                        isHotReply = reply.id in hotIds,
+                                        mentionCount = mentionCounts[reply.id] ?: 0,
+                                        showDivider = index < displayedReplies.lastIndex,
                                         onQuoteClick = { viewModel.quoteReply(reply) },
                                         onThankClick = { viewModel.thankReply(reply) },
+                                        onAuthorClick = {
+                                            if (reply.author.isNotBlank()) {
+                                                onMemberClick(reply.author, reply.avatarUrl)
+                                            }
+                                        },
                                         onMentionClick = { username ->
                                             viewModel.openMentionConversation(reply, username)
                                         },
@@ -369,7 +378,7 @@ fun TopicDetailScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(vertical = 6.dp),
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -409,16 +418,16 @@ fun TopicDetailScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
+                    modifier = Modifier.padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Forum,
+                        imageVector = VexelIcons.Forum,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary
                     )
@@ -429,26 +438,23 @@ fun TopicDetailScreen(
                     )
                 }
 
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
                 if (conversation.threadReplies.isEmpty()) {
                     Text(
                         text = "未在当前页找到 @${conversation.targetUsername} 的关联楼层。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 16.dp)
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
                     )
                 } else {
                     LazyColumn(
-                        modifier = Modifier.heightIn(max = 420.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.heightIn(max = 420.dp)
                     ) {
-                        items(conversation.threadReplies, key = { "conv_${it.id}" }) { r ->
-                            Surface(
-                                shape = MaterialTheme.shapes.medium,
-                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                        itemsIndexed(conversation.threadReplies, key = { _, it -> "conv_${it.id}" }) { idx, r ->
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(MaterialTheme.shapes.medium)
                                     .clickable {
                                         viewModel.dismissConversation()
                                         viewModel.highlightFloor(r.floor)
@@ -462,40 +468,53 @@ fun TopicDetailScreen(
                                             }
                                         }
                                     }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            UserAvatar(r.avatarUrl, r.author, size = 24.dp)
-                                            Text(
-                                                text = r.author,
-                                                style = MaterialTheme.typography.labelLarge
-                                            )
-                                            if (r.isOp) {
-                                                OpBadge()
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable(enabled = r.author.isNotBlank()) {
+                                                viewModel.dismissConversation()
+                                                onMemberClick(r.author, r.avatarUrl)
                                             }
-                                        }
+                                            .padding(vertical = 2.dp)
+                                    ) {
+                                        UserAvatar(r.avatarUrl, r.author, size = 22.dp)
                                         Text(
-                                            text = "#${r.floor} · 点击定位",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
+                                            text = r.author,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold
                                         )
+                                        if (r.isOp) {
+                                            OpBadge()
+                                        }
                                     }
                                     Text(
-                                        text = r.contentPlain,
-                                        style = MaterialTheme.typography.bodyMedium
+                                        text = "#${r.floor} · 定位",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
                                     )
                                 }
+                                Text(
+                                    text = r.contentPlain,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(start = 28.dp)
+                                )
+                            }
+                            if (idx < conversation.threadReplies.lastIndex) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 44.dp),
+                                    thickness = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                )
                             }
                         }
                     }
@@ -518,64 +537,72 @@ fun TopicDetailScreen(
 @Composable
 private fun TopicArticleHeaderAndBody(
     detail: TopicDetail,
+    onAuthorClick: () -> Unit,
     onImageClick: (List<String>, Int) -> Unit
 ) {
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-        modifier = Modifier.fillMaxWidth()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            SelectionContainer {
-                Text(
-                    text = detail.title,
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
+        SelectionContainer {
+            Text(
+                text = detail.title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
 
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = detail.author.isNotBlank(), onClick = onAuthorClick)
+                    .padding(vertical = 2.dp, horizontal = 2.dp)
+                    .testTag("topic_author_header")
             ) {
-                UserAvatar(detail.avatarUrl, detail.author, size = 36.dp)
-                Column {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = detail.author.ifBlank { "匿名成员" },
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        OpBadge()
-                    }
-                    val meta = listOf(detail.createdText, detail.clicksText)
-                        .filter { it.isNotBlank() }
-                        .joinToString(" · ")
-                    if (meta.isNotBlank()) {
-                        Text(
-                            text = meta,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            if (detail.contentPlain.isNotBlank() || detail.contentImages.isNotEmpty()) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                FormattedContentBlock(
-                    text = detail.contentPlain,
-                    images = detail.contentImages,
-                    onImageClick = onImageClick
+                UserAvatar(detail.avatarUrl, detail.author, size = 24.dp)
+                Text(
+                    text = detail.author.ifBlank { "匿名成员" },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+            OpBadge()
+            val meta = listOf(detail.createdText, detail.clicksText)
+                .filter { it.isNotBlank() }
+                .joinToString(" · ")
+            if (meta.isNotBlank()) {
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        if (detail.contentPlain.isNotBlank() || detail.contentImages.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(2.dp))
+            FormattedContentBlock(
+                text = detail.contentPlain,
+                images = detail.contentImages,
+                isReply = false,
+                onImageClick = onImageClick
+            )
         }
     }
 }
@@ -584,9 +611,10 @@ private fun TopicArticleHeaderAndBody(
 private fun FormattedContentBlock(
     text: String,
     images: List<String>,
+    isReply: Boolean = false,
     onImageClick: (List<String>, Int) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(if (isReply) 6.dp else 8.dp)) {
         if (text.isNotBlank()) {
             val segments = remember(text) { splitCodeBlocks(text) }
             segments.forEach { (isCode, segment) ->
@@ -603,7 +631,7 @@ private fun FormattedContentBlock(
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier
                                     .horizontalScroll(rememberScrollState())
-                                    .padding(12.dp)
+                                    .padding(if (isReply) 8.dp else 10.dp)
                             )
                         }
                     }
@@ -611,7 +639,7 @@ private fun FormattedContentBlock(
                     SelectionContainer {
                         Text(
                             text = segment,
-                            style = MaterialTheme.typography.bodyLarge,
+                            style = if (isReply) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
@@ -620,14 +648,17 @@ private fun FormattedContentBlock(
         }
 
         if (images.isNotEmpty()) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(images) { index, url ->
                     Surface(
-                        shape = MaterialTheme.shapes.medium,
+                        shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier
-                            .size(width = 220.dp, height = 156.dp)
-                            .clip(MaterialTheme.shapes.medium)
+                            .size(
+                                width = if (isReply) 136.dp else 196.dp,
+                                height = if (isReply) 96.dp else 136.dp
+                            )
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable { onImageClick(images, index) }
                             .testTag("topic_image_$index")
                     ) {
@@ -637,7 +668,7 @@ private fun FormattedContentBlock(
                             contentScale = ContentScale.Crop,
                             loading = {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                                 }
                             },
                             modifier = Modifier.fillMaxSize()
@@ -652,218 +683,406 @@ private fun FormattedContentBlock(
 @Composable
 private fun RepliesControlToolbar(
     totalCount: Int,
+    thankedCount: Int,
     onlyOp: Boolean,
     sortMode: ReplySortMode,
+    isPartialApiFallback: Boolean,
+    hasAnyMentions: Boolean,
     onToggleOnlyOp: () -> Unit,
-    onSelectSort: (ReplySortMode) -> Unit
+    onSelectSort: (ReplySortMode) -> Unit,
+    onRetryFullLoad: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+    ) {
+        HorizontalDivider(
+            thickness = 4.dp,
+            color = MaterialTheme.colorScheme.surfaceContainerLow
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 4.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = "全部回复 ($totalCount)",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            FilterChip(
-                selected = onlyOp,
-                onClick = onToggleOnlyOp,
-                label = { Text(stringResource(R.string.only_op)) },
-                modifier = Modifier.testTag("filter_only_op")
-            )
-        }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "回复 $totalCount",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (thankedCount > 0) {
+                    Text(
+                        text = "♥ $thankedCount",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
+                }
+            }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ReplySortMode.entries.forEach { mode ->
-                FilterChip(
-                    selected = sortMode == mode,
-                    onClick = { onSelectSort(mode) },
-                    label = { Text(mode.label) },
-                    modifier = Modifier.testTag("reply_sort_${mode.name.lowercase()}")
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                ReplySortMode.entries.forEach { mode ->
+                    val selected = sortMode == mode
+                    CompactTogglePill(
+                        label = mode.label,
+                        selected = selected,
+                        onClick = { onSelectSort(mode) },
+                        testTag = "reply_sort_${mode.name.lowercase()}"
+                    )
+                }
+
+                Spacer(modifier = Modifier.size(2.dp))
+
+                CompactTogglePill(
+                    label = stringResource(R.string.only_op),
+                    selected = onlyOp,
+                    onClick = onToggleOnlyOp,
+                    isAccent = true,
+                    testTag = "filter_only_op"
                 )
             }
         }
+
+        val statusHint = when {
+            isPartialApiFallback -> stringResource(R.string.notice_partial_api_no_thanks)
+            sortMode == ReplySortMode.POPULAR && totalCount > 0 && thankedCount == 0 && hasAnyMentions ->
+                stringResource(R.string.notice_popular_by_mentions)
+            sortMode == ReplySortMode.POPULAR && totalCount > 0 && thankedCount == 0 ->
+                stringResource(R.string.notice_popular_no_thanks)
+            else -> null
+        }
+
+        if (statusHint != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .padding(horizontal = 16.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = statusHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                if (isPartialApiFallback) {
+                    Text(
+                        text = stringResource(R.string.action_retry),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable(onClick = onRetryFullLoad)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .testTag("retry_full_topic_load")
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        )
+    }
+}
+
+@Composable
+private fun CompactTogglePill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    isAccent: Boolean = false,
+    testTag: String
+) {
+    val bgColor = when {
+        selected && isAccent -> MaterialTheme.colorScheme.tertiaryContainer
+        selected -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f)
+    }
+    val textColor = when {
+        selected && isAccent -> MaterialTheme.colorScheme.onTertiaryContainer
+        selected -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = bgColor,
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = textColor,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+        )
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ReplyCard(
+private fun ReplyItemRow(
     reply: TopicReply,
     isHighlighted: Boolean,
+    isPopularMode: Boolean,
+    isHotReply: Boolean,
+    mentionCount: Int,
+    showDivider: Boolean,
     onQuoteClick: () -> Unit,
     onThankClick: () -> Unit,
+    onAuthorClick: () -> Unit,
     onMentionClick: (String) -> Unit,
     onImageClick: (List<String>, Int) -> Unit
 ) {
     val highThanks = reply.thanksCount >= 3
-    val borderColor = when {
-        isHighlighted -> MaterialTheme.colorScheme.primary
-        highThanks -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
-        reply.isOp -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    val hasThanks = reply.thanksCount > 0 || reply.isThanked
+    val showHotAccent = isPopularMode && isHotReply
+    val accentBarColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.7f)
+    val rowBg = when {
+        isHighlighted -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
+        showHotAccent -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.14f)
+        else -> MaterialTheme.colorScheme.background
     }
 
-    val containerColor = when {
-        isHighlighted -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
-        else -> MaterialTheme.colorScheme.surfaceContainerLowest
-    }
-
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = containerColor,
-        border = BorderStroke(if (isHighlighted) 1.5.dp else 0.75.dp, borderColor),
+    Column(
         modifier = Modifier
             .fillMaxWidth()
+            .background(rowBg)
+            .then(
+                if (showHotAccent) {
+                    Modifier.drawBehind {
+                        val stroke = 2.5.dp.toPx()
+                        drawLine(
+                            color = accentBarColor,
+                            start = Offset(stroke / 2f, 4.dp.toPx()),
+                            end = Offset(stroke / 2f, size.height - 4.dp.toPx()),
+                            strokeWidth = stroke
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+            )
             .testTag("reply_card_${reply.floor}")
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    UserAvatar(reply.avatarUrl, reply.author, size = 28.dp)
-                    Text(
-                        text = reply.author,
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (reply.isOp) {
-                        OpBadge()
-                    }
-                    if (reply.timeText.isNotBlank()) {
-                        Text(
-                            text = reply.timeText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh
-                ) {
-                    Text(
-                        text = "#${reply.floor}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                    )
-                }
-            }
-
-            FormattedContentBlock(
-                text = reply.contentPlain,
-                images = reply.images,
-                onImageClick = onImageClick
+            UserAvatar(
+                avatarUrl = reply.avatarUrl,
+                username = reply.author,
+                size = 26.dp,
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .clickable(enabled = reply.author.isNotBlank(), onClick = onAuthorClick)
+                    .testTag("reply_avatar_${reply.floor}")
             )
 
-            if (reply.mentionedUsers.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                // Single-line compact header with inline floor, thank, and quote actions
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    reply.mentionedUsers.forEach { mentioned ->
-                        AssistChip(
-                            onClick = { onMentionClick(mentioned) },
-                            label = {
-                                Text(
-                                    text = "追踪 @$mentioned",
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.AlternateEmail,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            },
-                            modifier = Modifier.testTag("mention_chip_${reply.floor}_$mentioned")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 4.dp)
+                    ) {
+                        Text(
+                            text = reply.author,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable(enabled = reply.author.isNotBlank(), onClick = onAuthorClick)
+                                .testTag("reply_author_${reply.floor}")
                         )
+                        if (reply.isOp) {
+                            OpBadge()
+                        }
+                        if (isHotReply && (isPopularMode || highThanks)) {
+                            HotReplyBadge()
+                        }
+                        if (reply.timeText.isNotBlank()) {
+                            Text(
+                                text = reply.timeText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = "#${reply.floor}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                            maxLines = 1
+                        )
+                        if (isPopularMode && reply.thanksCount == 0 && mentionCount > 0) {
+                            Text(
+                                text = "· ${mentionCount}提及",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        val thankPillBg = when {
+                            reply.isThanked || highThanks -> MaterialTheme.colorScheme.tertiaryContainer
+                            reply.thanksCount > 0 -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f)
+                            else -> MaterialTheme.colorScheme.background.copy(alpha = 0f)
+                        }
+                        val thankTint = if (hasThanks) {
+                            MaterialTheme.colorScheme.tertiary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                        }
+                        val thankTextColor = if (reply.isThanked || highThanks) {
+                            MaterialTheme.colorScheme.onTertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.tertiary
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(thankPillBg)
+                                .clickable(onClick = onThankClick)
+                                .padding(
+                                    horizontal = if (hasThanks) 7.dp else 6.dp,
+                                    vertical = 3.dp
+                                )
+                                .testTag("reply_thank_${reply.floor}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (hasThanks) {
+                                    Icons.Filled.Favorite
+                                } else {
+                                    Icons.Outlined.FavoriteBorder
+                                },
+                                contentDescription = "感谢此回复",
+                                modifier = Modifier.size(13.dp),
+                                tint = thankTint
+                            )
+                            if (reply.thanksCount > 0) {
+                                Text(
+                                    text = "${reply.thanksCount}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = thankTextColor
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(onClick = onQuoteClick)
+                                .padding(horizontal = 6.dp, vertical = 3.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = VexelIcons.Reply,
+                                contentDescription = "引用回复",
+                                modifier = Modifier.size(15.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                            )
+                        }
+                    }
+                }
+
+                FormattedContentBlock(
+                    text = reply.contentPlain,
+                    images = reply.images,
+                    isReply = true,
+                    onImageClick = onImageClick
+                )
+
+                if (reply.mentionedUsers.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.padding(top = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        reply.mentionedUsers.forEach { mentioned ->
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { onMentionClick(mentioned) }
+                                    .testTag("mention_chip_${reply.floor}_$mentioned")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = VexelIcons.AlternateEmail,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(12.dp),
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                    Text(
+                                        text = mentioned,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
+        }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onThankClick)
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = if (reply.isThanked || reply.thanksCount > 0) {
-                            Icons.Filled.Favorite
-                        } else {
-                            Icons.Outlined.FavoriteBorder
-                        },
-                        contentDescription = "感谢此回复",
-                        modifier = Modifier.size(15.dp),
-                        tint = if (reply.isThanked || highThanks) {
-                            MaterialTheme.colorScheme.tertiary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                    Text(
-                        text = if (reply.thanksCount > 0) "${reply.thanksCount}" else "感谢",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (reply.isThanked || highThanks) {
-                            MaterialTheme.colorScheme.tertiary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                }
-
-                Spacer(modifier = Modifier.size(6.dp))
-
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onQuoteClick)
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Reply,
-                        contentDescription = "引用回复",
-                        modifier = Modifier.size(15.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "回复",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+        if (showDivider) {
+            HorizontalDivider(
+                modifier = Modifier.padding(start = 52.dp),
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
+            )
         }
     }
 }
@@ -871,7 +1090,7 @@ private fun ReplyCard(
 @Composable
 private fun OpBadge() {
     Surface(
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(4.dp),
         color = MaterialTheme.colorScheme.tertiaryContainer
     ) {
         Text(
@@ -879,7 +1098,23 @@ private fun OpBadge() {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onTertiaryContainer,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 0.5.dp)
+        )
+    }
+}
+
+@Composable
+private fun HotReplyBadge() {
+    Surface(
+        shape = RoundedCornerShape(4.dp),
+        color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f)
+    ) {
+        Text(
+            text = stringResource(R.string.badge_hot_reply),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.tertiary,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 0.5.dp)
         )
     }
 }

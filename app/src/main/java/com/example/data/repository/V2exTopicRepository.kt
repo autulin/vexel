@@ -8,6 +8,7 @@ import com.example.data.local.FavoriteNodeDao
 import com.example.data.local.FavoriteNodeEntity
 import com.example.data.local.HistoryDao
 import com.example.data.local.TopicCacheDao
+import com.example.data.model.MemberProfile
 import com.example.data.model.TopicDetail
 import com.example.data.model.TopicReply
 import com.example.data.model.TopicSubtle
@@ -163,7 +164,11 @@ class V2exTopicRepository(
 
     suspend fun fetchTopicDetail(topicId: Int, page: Int = 1): Result<TopicDetail> = withContext(Dispatchers.IO) {
         try {
-            val url = "${NetworkClient.V2EX_BASE_URL}t/$topicId?p=$page"
+            val url = if (page <= 1) {
+                "${NetworkClient.V2EX_BASE_URL}t/$topicId"
+            } else {
+                "${NetworkClient.V2EX_BASE_URL}t/$topicId?p=$page"
+            }
             val html = okHttpClient.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
                 if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
             }
@@ -235,7 +240,8 @@ class V2exTopicRepository(
                 subtles = emptyList(),
                 replies = replies,
                 currentPage = 1,
-                totalPages = 1
+                totalPages = 1,
+                isPartialApiFallback = true
             )
         }.getOrNull()
     }
@@ -362,26 +368,43 @@ class V2exTopicRepository(
         }
     }
 
-    suspend fun thankReply(replyId: Long, once: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun thankReply(topicId: Int, replyId: Long, once: String): Result<String?> = withContext(Dispatchers.IO) {
         runCatching {
             val request = Request.Builder()
                 .url("${NetworkClient.V2EX_BASE_URL}thank/reply/$replyId?once=$once")
+                .header("Referer", "${NetworkClient.V2EX_BASE_URL}t/$topicId")
+                .header("Origin", "https://www.v2ex.com")
+                .header("X-Requested-With", "XMLHttpRequest")
+                .header("Accept", "application/json, text/javascript, */*; q=0.01")
                 .post(FormBody.Builder().build())
                 .build()
             okHttpClient.newCall(request).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) throw IllegalStateException("感谢操作失败 (${resp.code})")
+                if (body.contains("\"success\":false", ignoreCase = true) ||
+                    body.contains("\"success\": false", ignoreCase = true)
+                ) {
+                    throw IllegalStateException("感谢操作未成功，请确认余额或登录状态")
+                }
+                Regex("\"once\"\\s*:\\s*\"?(\\d+)\"?").find(body)?.groupValues?.getOrNull(1)
             }
         }
     }
 
-    suspend fun thankTopic(topicId: Int, once: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun thankTopic(topicId: Int, once: String): Result<String?> = withContext(Dispatchers.IO) {
         runCatching {
             val request = Request.Builder()
                 .url("${NetworkClient.V2EX_BASE_URL}thank/topic/$topicId?once=$once")
+                .header("Referer", "${NetworkClient.V2EX_BASE_URL}t/$topicId")
+                .header("Origin", "https://www.v2ex.com")
+                .header("X-Requested-With", "XMLHttpRequest")
+                .header("Accept", "application/json, text/javascript, */*; q=0.01")
                 .post(FormBody.Builder().build())
                 .build()
             okHttpClient.newCall(request).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) throw IllegalStateException("感谢主题失败 (${resp.code})")
+                Regex("\"once\"\\s*:\\s*\"?(\\d+)\"?").find(body)?.groupValues?.getOrNull(1)
             }
         }
     }
@@ -473,6 +496,69 @@ class V2exTopicRepository(
         val result = if (fetched.isNotEmpty()) fetched else fallbackCuratedNodes
         cachedNodes = result
         result
+    }
+
+    suspend fun fetchMemberProfile(username: String): Result<MemberProfile> = withContext(Dispatchers.IO) {
+        val cleanUsername = username.trim()
+        if (cleanUsername.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("无效的用户名"))
+        }
+        try {
+            val url = "${NetworkClient.V2EX_BASE_URL}member/$cleanUsername"
+            val html = okHttpClient.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+            }
+            val parsed = if (html.isNotBlank()) {
+                V2exHtmlParser.parseMemberProfile(cleanUsername, html)
+            } else {
+                null
+            }
+            if (parsed != null) {
+                return@withContext Result.success(parsed)
+            }
+
+            // Fallback to Public API v1 if HTML scraping is unavailable
+            val apiMember = publicApi.getMemberByUsername(cleanUsername)
+            val apiTopics = runCatching {
+                publicApi.getTopicsByUsername(cleanUsername).map { it.toSummary() }
+            }.getOrDefault(emptyList())
+            val joined = if (apiMember.created > 0L) {
+                "加入于 " + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(apiMember.created * 1000L))
+            } else ""
+            val memberNum = if (apiMember.id > 0) "第 ${apiMember.id} 号会员" else ""
+            Result.success(
+                MemberProfile(
+                    username = apiMember.username.ifBlank { cleanUsername },
+                    avatarUrl = V2exHtmlParser.normalizeUrl(apiMember.avatarLarge ?: apiMember.avatarNormal),
+                    memberNumber = memberNum,
+                    joinedText = joined,
+                    tagline = apiMember.tagline.orEmpty(),
+                    bio = apiMember.bio.orEmpty(),
+                    website = apiMember.website.orEmpty(),
+                    github = apiMember.github.orEmpty(),
+                    location = apiMember.location.orEmpty(),
+                    topics = apiTopics
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException("无法加载 @$cleanUsername 的个人主页：${e.message ?: "请检查网络"}"))
+        }
+    }
+
+    suspend fun toggleFollowMember(username: String, followPath: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val targetUrl = V2exHtmlParser.normalizeUrl(followPath)
+            val request = Request.Builder()
+                .url(targetUrl)
+                .header("Referer", "${NetworkClient.V2EX_BASE_URL}member/$username")
+                .get()
+                .build()
+            okHttpClient.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("关注操作失败 (${resp.code})")
+                }
+            }
+        }
     }
 
     suspend fun getNodeMapById(): Map<Int, V2Node> = fetchAllNodes().associateBy { it.id }

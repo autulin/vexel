@@ -45,6 +45,21 @@ data class V2ApiReplyDto(
     val member: V2ApiMemberDto? = null
 )
 
+@JsonClass(generateAdapter = true)
+data class V2ApiMemberDetailDto(
+    val id: Int = 0,
+    val username: String = "",
+    val url: String? = null,
+    val website: String? = null,
+    val github: String? = null,
+    val location: String? = null,
+    val tagline: String? = null,
+    val bio: String? = null,
+    @Json(name = "avatar_large") val avatarLarge: String? = null,
+    @Json(name = "avatar_normal") val avatarNormal: String? = null,
+    val created: Long = 0L
+)
+
 interface V2exPublicApiService {
     @GET("api/nodes/all.json")
     suspend fun getAllNodes(): List<V2ApiNodeDto>
@@ -59,8 +74,14 @@ interface V2exPublicApiService {
     suspend fun getTopicsByNode(@Query("node_name") nodeName: String): List<V2ApiTopicDto>
 
     @GET("api/topics/show.json")
+    suspend fun getTopicsByUsername(@Query("username") username: String): List<V2ApiTopicDto>
+
+    @GET("api/topics/show.json")
     suspend fun getTopicById(@Query("id") id: Int): List<V2ApiTopicDto>
 
     @GET("api/replies/show.json")
     suspend fun getRepliesByTopicId(@Query("topic_id") topicId: Int): List<V2ApiReplyDto>
+
+    @GET("api/members/show.json")
+    suspend fun getMemberByUsername(@Query("username") username: String): V2ApiMemberDetailDto
 }

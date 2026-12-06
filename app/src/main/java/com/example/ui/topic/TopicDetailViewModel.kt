@@ -35,6 +35,35 @@ data class TopicDetailUiState(
     val isSubmittingReply: Boolean = false,
     val feedbackMessage: String? = null
 ) {
+    val replyMentionCounts: Map<Long, Int>
+        get() = computeReplyMentionCounts(detail?.replies.orEmpty())
+
+    val thankedReplyCount: Int
+        get() = detail?.replies?.count { it.thanksCount > 0 } ?: 0
+
+    val hasAnyThanks: Boolean
+        get() = thankedReplyCount > 0
+
+    val hasAnyMentions: Boolean
+        get() = replyMentionCounts.values.any { it > 0 }
+
+    val hotReplyIds: Set<Long>
+        get() {
+            val replies = detail?.replies ?: return emptySet()
+            val mentions = replyMentionCounts
+            val strongThanks = replies.filter { it.thanksCount >= 3 }.map { it.id }
+            val topEngaged = replies
+                .filter { it.thanksCount > 0 || (mentions[it.id] ?: 0) >= 2 }
+                .sortedWith(
+                    compareByDescending<TopicReply> { it.thanksCount }
+                        .thenByDescending { mentions[it.id] ?: 0 }
+                        .thenBy { it.floor }
+                )
+                .take(3)
+                .map { it.id }
+            return (strongThanks + topEngaged).toSet()
+        }
+
     val displayedReplies: List<TopicReply>
         get() {
             val raw = detail?.replies ?: return emptyList()
@@ -42,11 +71,51 @@ data class TopicDetailUiState(
             return when (sortMode) {
                 ReplySortMode.ASC -> filtered.sortedBy { it.floor }
                 ReplySortMode.DESC -> filtered.sortedByDescending { it.floor }
-                ReplySortMode.POPULAR -> filtered.sortedWith(
-                    compareByDescending<TopicReply> { it.thanksCount }.thenBy { it.floor }
-                )
+                ReplySortMode.POPULAR -> {
+                    val mentions = replyMentionCounts
+                    filtered.sortedWith(
+                        compareByDescending<TopicReply> { it.thanksCount }
+                            .thenByDescending { mentions[it.id] ?: 0 }
+                            .thenBy { it.floor }
+                    )
+                }
             }
         }
+}
+
+private val FLOOR_REF_REGEX = Regex("(?:#\\s*(\\d+)|(\\d+)\\s*[楼层FfLl])")
+
+internal fun computeReplyMentionCounts(replies: List<TopicReply>): Map<Long, Int> {
+    if (replies.isEmpty()) return emptyMap()
+    val ordered = replies.sortedBy { it.floor }
+    val floorToId = ordered.associate { it.floor to it.id }
+    val latestAuthorReplyId = HashMap<String, Long>()
+    val counts = HashMap<Long, Int>()
+
+    for (reply in ordered) {
+        val credited = HashSet<Long>()
+        FLOOR_REF_REGEX.findAll(reply.contentPlain).forEach { match ->
+            val refFloor = (match.groupValues[1].ifBlank { match.groupValues[2] }).toIntOrNull()
+            if (refFloor != null && refFloor < reply.floor) {
+                val targetId = floorToId[refFloor]
+                if (targetId != null && targetId != reply.id && credited.add(targetId)) {
+                    counts[targetId] = (counts[targetId] ?: 0) + 1
+                }
+            }
+        }
+        reply.mentionedUsers.forEach { mentioned ->
+            if (!mentioned.equals(reply.author, ignoreCase = true)) {
+                val targetId = latestAuthorReplyId[mentioned.lowercase()]
+                if (targetId != null && targetId != reply.id && credited.add(targetId)) {
+                    counts[targetId] = (counts[targetId] ?: 0) + 1
+                }
+            }
+        }
+        if (reply.author.isNotBlank()) {
+            latestAuthorReplyId[reply.author.lowercase()] = reply.id
+        }
+    }
+    return counts
 }
 
 class TopicDetailViewModel(
@@ -195,10 +264,13 @@ class TopicDetailViewModel(
         }
         viewModelScope.launch {
             topicRepository.thankTopic(detail.id, once).fold(
-                onSuccess = {
+                onSuccess = { refreshedOnce ->
                     _uiState.update {
                         it.copy(
-                            detail = it.detail?.copy(isThanked = true),
+                            detail = it.detail?.copy(
+                                isThanked = true,
+                                onceToken = refreshedOnce ?: it.detail.onceToken
+                            ),
                             feedbackMessage = "已向楼主发送感谢"
                         )
                     }
@@ -219,14 +291,17 @@ class TopicDetailViewModel(
         }
         if (reply.isThanked) return
         viewModelScope.launch {
-            topicRepository.thankReply(reply.id, once).fold(
-                onSuccess = {
+            topicRepository.thankReply(detail.id, reply.id, once).fold(
+                onSuccess = { refreshedOnce ->
                     _uiState.update { state ->
                         val updatedReplies = state.detail?.replies?.map { r ->
                             if (r.id == reply.id) r.copy(isThanked = true, thanksCount = r.thanksCount + 1) else r
                         }.orEmpty()
                         state.copy(
-                            detail = state.detail?.copy(replies = updatedReplies),
+                            detail = state.detail?.copy(
+                                replies = updatedReplies,
+                                onceToken = refreshedOnce ?: state.detail.onceToken
+                            ),
                             feedbackMessage = "已感谢 #${reply.floor} ${reply.author}"
                         )
                     }

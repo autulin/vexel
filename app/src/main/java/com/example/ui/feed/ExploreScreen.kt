@@ -17,18 +17,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Verified
+import com.example.ui.components.VexelIcons
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +71,7 @@ fun ExploreScreen(
     onShowChrome: () -> Unit = {},
     onTopicClick: (TopicSummary) -> Unit,
     onNodeClick: (nodeName: String, nodeTitle: String) -> Unit,
+    onMemberClick: (username: String, avatarUrl: String) -> Unit,
     onSearchClick: () -> Unit,
     onCreateTopicClick: () -> Unit,
     onCheckInClick: () -> Unit,
@@ -130,9 +130,9 @@ fun ExploreScreen(
                                 ) {
                                     Icon(
                                         imageVector = if (session.checkedInToday) {
-                                            Icons.Outlined.Verified
+                                            VexelIcons.Verified
                                         } else {
-                                            Icons.Outlined.EventAvailable
+                                            VexelIcons.EventAvailable
                                         },
                                         contentDescription = "签到状态",
                                         modifier = Modifier.size(14.dp),
@@ -182,7 +182,12 @@ fun ExploreScreen(
                 selectedTabIndex = pagerState.currentPage,
                 containerColor = MaterialTheme.colorScheme.background,
                 edgePadding = 12.dp,
-                divider = {}
+                divider = {
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    )
+                }
             ) {
                 tabs.forEachIndexed { index, tab ->
                     val selected = pagerState.currentPage == index
@@ -226,6 +231,7 @@ fun ExploreScreen(
                     onRefresh = { viewModel.loadTab(tab, forceRefresh = true) },
                     onTopicClick = onTopicClick,
                     onNodeClick = onNodeClick,
+                    onMemberClick = onMemberClick,
                     onLoginClick = onLoginClick
                 )
             }
@@ -263,6 +269,7 @@ private fun TabTopicPage(
     onRefresh: () -> Unit,
     onTopicClick: (TopicSummary) -> Unit,
     onNodeClick: (nodeName: String, nodeTitle: String) -> Unit,
+    onMemberClick: (username: String, avatarUrl: String) -> Unit,
     onLoginClick: () -> Unit
 ) {
     PullToRefreshBox(
@@ -311,50 +318,43 @@ private fun TabTopicPage(
                         modifier = Modifier
                             .fillMaxWidth()
                             .widthIn(max = 720.dp),
-                        contentPadding = PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 12.dp,
-                            bottom = 96.dp
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        contentPadding = PaddingValues(bottom = 84.dp)
                     ) {
                         item(key = "cache_banner_${tab.key}") {
                             AnimatedVisibility(visible = state.isFromCache) {
-                                Surface(
-                                    shape = MaterialTheme.shapes.small,
-                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                                    modifier = Modifier.fillMaxWidth()
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f))
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.CloudOff,
-                                            contentDescription = "离线缓存",
-                                            modifier = Modifier.size(16.dp),
-                                            tint = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
-                                        Text(
-                                            text = "正在展示本地离线缓存 · 下拉可尝试刷新最新内容",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = VexelIcons.CloudOff,
+                                        contentDescription = "离线缓存",
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                    Text(
+                                        text = "正在展示本地离线缓存 · 下拉可尝试刷新最新内容",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
                                 }
                             }
                         }
 
-                        items(
+                        itemsIndexed(
                             items = state.topics,
-                            key = { "${tab.key}_${it.id}" }
-                        ) { topic ->
+                            key = { _, it -> "${tab.key}_${it.id}" }
+                        ) { index, topic ->
                             TopicSummaryCard(
                                 topic = topic,
+                                showDivider = index < state.topics.lastIndex,
                                 onClick = { onTopicClick(topic) },
-                                onNodeClick = { onNodeClick(topic.nodeName, topic.nodeTitle) }
+                                onNodeClick = { onNodeClick(topic.nodeName, topic.nodeTitle) },
+                                onAuthorClick = onMemberClick
                             )
                         }
                     }

@@ -17,7 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.DeleteSweep
+import com.example.ui.components.VexelIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -77,7 +77,7 @@ fun BrowseHistoryScreen(
                             onClick = { showClearDialog = true },
                             modifier = Modifier.testTag("history_clear_all_button")
                         ) {
-                            Icon(Icons.Outlined.DeleteSweep, contentDescription = "清空全部历史")
+                            Icon(VexelIcons.DeleteSweep, contentDescription = "清空全部历史")
                         }
                     }
                 },

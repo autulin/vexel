@@ -22,8 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Tag
-import androidx.compose.material.icons.outlined.Visibility
+import com.example.ui.components.VexelIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -93,7 +92,7 @@ fun CreateTopicScreen(
                             modifier = Modifier.testTag("compose_preview_toggle")
                         ) {
                             Icon(
-                                imageVector = if (state.isPreviewMode) Icons.Outlined.Edit else Icons.Outlined.Visibility,
+                                imageVector = if (state.isPreviewMode) Icons.Outlined.Edit else VexelIcons.Visibility,
                                 contentDescription = if (state.isPreviewMode) "返回编辑" else "预览排版"
                             )
                         }
@@ -167,7 +166,7 @@ fun CreateTopicScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Tag,
+                                imageVector = VexelIcons.Tag,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary
                             )

@@ -41,3 +41,9 @@ data class CreateTopicRoute(
 
 @Serializable
 data object BrowseHistoryRoute
+
+@Serializable
+data class MemberProfileRoute(
+    val username: String,
+    val initialAvatarUrl: String = ""
+)

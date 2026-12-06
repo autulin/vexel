@@ -1,0 +1,6 @@
+{
+  "name": "Vexel",
+  "description": "Material Design 3 风格的 V2EX 客户端，支持两步验证登录、全分区与节点浏览、发布主题与回复增强、Sov2ex 全文搜索、每日自动签到、暗黑模式与本地缓存。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

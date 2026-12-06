@@ -1,0 +1,31 @@
+<resources>
+    <string name="app_name">Vexel</string>
+    <string name="nav_explore">探索</string>
+    <string name="nav_nodes">节点</string>
+    <string name="nav_search">搜索</string>
+    <string name="nav_profile">我的</string>
+    <string name="action_new_topic">发帖</string>
+    <string name="action_login">登录</string>
+    <string name="action_logout">退出登录</string>
+    <string name="action_retry">重试</string>
+    <string name="action_check_in">立即签到</string>
+    <string name="action_checked_in">今日已签</string>
+    <string name="action_web_login">使用网页登录</string>
+    <string name="action_back">返回</string>
+    <string name="action_refresh">刷新</string>
+    <string name="action_send_reply">发送回复</string>
+    <string name="action_publish">发布主题</string>
+    <string name="search_hint">搜索 V2EX 主题、关键词或节点…</string>
+    <string name="reply_hint">写下你的回复，支持 Markdown…</string>
+    <string name="only_op">仅看楼主</string>
+    <string name="sort_asc">顺序</string>
+    <string name="sort_desc">倒序</string>
+    <string name="sort_popular">热门</string>
+    <string name="cd_app_logo">Vexel 应用图标</string>
+    <string name="cd_hero_art">极简阅读插画</string>
+    <string name="cd_avatar">用户头像</string>
+    <string name="cd_captcha">图形验证码，点击刷新</string>
+    <string name="cd_close_lightbox">关闭图片预览</string>
+    <string name="checkin_channel_name">每日自动签到</string>
+    <string name="checkin_channel_desc">每日后台自动领取 V2EX 登录奖励的通知</string>
+</resources>

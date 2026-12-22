@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -46,7 +47,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -54,9 +54,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,11 +67,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -80,12 +86,13 @@ import com.example.R
 import com.example.data.model.ReplySortMode
 import com.example.data.model.TopicDetail
 import com.example.data.model.TopicReply
-import com.example.ui.components.AutoHideBottomContainer
-import com.example.ui.components.AutoHideTopContainer
 import com.example.ui.components.EditorialEmptyState
 import com.example.ui.components.TopicSkeletonList
 import com.example.ui.components.UserAvatar
-import com.example.ui.components.rememberAutoHideNestedScrollConnection
+import com.example.ui.components.isHeaderAreaExposed
+import com.example.ui.components.rememberScrollChromeState
+import com.example.ui.components.scrollHideBottomBar
+import com.example.ui.components.scrollHideTopBar
 import com.example.ui.theme.EditorialMonoFamily
 import kotlinx.coroutines.launch
 
@@ -106,9 +113,25 @@ fun TopicDetailScreen(
     val context = LocalContext.current
 
     var lightboxState by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
-    var chromeVisible by remember { mutableStateOf(true) }
-    val autoHideConnection = rememberAutoHideNestedScrollConnection { visible ->
-        chromeVisible = visible
+    val chromeState = rememberScrollChromeState()
+    val pullToRefreshState = rememberPullToRefreshState()
+    val density = LocalDensity.current
+
+    val defaultTopBarPx = with(density) { 64.dp.toPx() }
+    val defaultBottomBarPx = with(density) { 68.dp.toPx() }
+    var topBarHeightPx by remember { mutableFloatStateOf(defaultTopBarPx) }
+    var bottomBarHeightPx by remember { mutableFloatStateOf(defaultBottomBarPx) }
+    val topBarHeightDp = with(density) { topBarHeightPx.toDp() }
+    val bottomBarHeightDp = with(density) { bottomBarHeightPx.toDp() }
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+    val shouldLockExpanded = state.detail == null || state.replyInput.isNotBlank() || isImeVisible
+
+    LaunchedEffect(topBarHeightPx, shouldLockExpanded) {
+        chromeState.updateMaxOffset(topBarHeightPx)
+        chromeState.isLockedExpanded = shouldLockExpanded
+        chromeState.isHeaderAreaExposedProvider = {
+            listState.isHeaderAreaExposed(topBarHeightPx)
+        }
     }
 
     LaunchedEffect(state.feedbackMessage) {
@@ -119,114 +142,33 @@ fun TopicDetailScreen(
         }
     }
 
-    Scaffold(
-        modifier = Modifier.nestedScroll(autoHideConnection),
-        contentWindowInsets = WindowInsets(0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            AutoHideTopContainer(visible = chromeVisible || state.detail == null) {
-                TopAppBar(
-                    windowInsets = WindowInsets(0),
-                title = {
-                    val nodeTitle = state.detail?.nodeTitle ?: state.initialNodeTitle
-                    val nodeName = state.detail?.nodeName.orEmpty()
-                    if (nodeTitle.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(enabled = nodeName.isNotBlank()) {
-                                    onNodeClick(nodeName, nodeTitle)
-                                }
-                        ) {
-                            Text(
-                                text = nodeTitle,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    } else {
-                        Text("主题详情", style = MaterialTheme.typography.titleMedium)
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("topic_back_button")) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.action_back)
-                        )
-                    }
-                },
-                actions = {
-                    val detail = state.detail
-                    if (detail != null) {
-                        IconButton(
-                            onClick = viewModel::thankTopic,
-                            modifier = Modifier.testTag("topic_thank_button")
-                        ) {
-                            Icon(
-                                imageVector = if (detail.isThanked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                contentDescription = "感谢主题",
-                                tint = if (detail.isThanked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        IconButton(
-                            onClick = viewModel::toggleFavorite,
-                            modifier = Modifier.testTag("topic_favorite_button")
-                        ) {
-                            Icon(
-                                imageVector = if (detail.isFavorited) VexelIcons.BookmarkFilled else VexelIcons.BookmarkBorder,
-                                contentDescription = if (detail.isFavorited) "取消收藏" else "收藏主题",
-                                tint = if (detail.isFavorited) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, "${detail.title}\nhttps://www.v2ex.com/t/${detail.id}")
-                                }
-                                context.startActivity(Intent.createChooser(shareIntent, "分享 V2EX 主题"))
-                            },
-                            modifier = Modifier.testTag("topic_share_button")
-                        ) {
-                            Icon(Icons.Outlined.Share, contentDescription = "分享主题")
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
-            )
-            }
-        },
-        bottomBar = {
-            if (state.detail != null) {
-                AutoHideBottomContainer(visible = chromeVisible || state.replyInput.isNotBlank()) {
-                    ReplyInputBar(
-                        isLoggedIn = isLoggedIn,
-                        replyInput = state.replyInput,
-                        isSubmitting = state.isSubmittingReply,
-                        onInputChange = viewModel::updateReplyInput,
-                        onSend = viewModel::submitReply,
-                        onLoginClick = onLoginClick
-                    )
-                }
-            }
-        }
-    ) { innerPadding ->
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .nestedScroll(chromeState.nestedScrollConnection)
+    ) {
         PullToRefreshBox(
             isRefreshing = state.isRefreshing,
             onRefresh = { viewModel.loadTopic(isRefresh = true) },
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
+            state = pullToRefreshState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = pullToRefreshState,
+                    isRefreshing = state.isRefreshing,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = topBarHeightDp)
+                )
+            },
+            modifier = Modifier.fillMaxSize()
         ) {
             when {
                 state.isLoading && state.detail == null -> {
-                    TopicSkeletonList(count = 4)
+                    TopicSkeletonList(
+                        count = 4,
+                        modifier = Modifier.padding(top = topBarHeightDp)
+                    )
                 }
 
                 state.detail == null && state.errorMessage != null -> {
@@ -234,7 +176,8 @@ fun TopicDetailScreen(
                         title = "主题加载失败",
                         subtitle = state.errorMessage.orEmpty(),
                         actionLabel = stringResource(R.string.action_retry),
-                        onAction = { viewModel.loadTopic(isRefresh = true) }
+                        onAction = { viewModel.loadTopic(isRefresh = true) },
+                        modifier = Modifier.padding(top = topBarHeightDp)
                     )
                 }
 
@@ -247,7 +190,10 @@ fun TopicDetailScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 760.dp),
-                            contentPadding = PaddingValues(bottom = 24.dp)
+                            contentPadding = PaddingValues(
+                                top = topBarHeightDp,
+                                bottom = bottomBarHeightDp + 24.dp
+                            )
                         ) {
                             if (detail.isFromCache) {
                                 item(key = "offline_notice") {
@@ -406,6 +352,127 @@ fun TopicDetailScreen(
                 }
             }
         }
+
+        TopAppBar(
+            windowInsets = WindowInsets(0),
+            title = {
+                val nodeTitle = state.detail?.nodeTitle ?: state.initialNodeTitle
+                val nodeName = state.detail?.nodeName.orEmpty()
+                if (nodeTitle.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = nodeName.isNotBlank()) {
+                                onNodeClick(nodeName, nodeTitle)
+                            }
+                    ) {
+                        Text(
+                            text = nodeTitle,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                } else {
+                    Text("主题详情", style = MaterialTheme.typography.titleMedium)
+                }
+            },
+            navigationIcon = {
+                IconButton(onClick = onBack, modifier = Modifier.testTag("topic_back_button")) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.action_back)
+                    )
+                }
+            },
+            actions = {
+                val detail = state.detail
+                if (detail != null) {
+                    IconButton(
+                        onClick = viewModel::thankTopic,
+                        modifier = Modifier.testTag("topic_thank_button")
+                    ) {
+                        Icon(
+                            imageVector = if (detail.isThanked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = "感谢主题",
+                            tint = if (detail.isThanked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    IconButton(
+                        onClick = viewModel::toggleFavorite,
+                        modifier = Modifier.testTag("topic_favorite_button")
+                    ) {
+                        Icon(
+                            imageVector = if (detail.isFavorited) VexelIcons.BookmarkFilled else VexelIcons.BookmarkBorder,
+                            contentDescription = if (detail.isFavorited) "取消收藏" else "收藏主题",
+                            tint = if (detail.isFavorited) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, "${detail.title}\nhttps://www.v2ex.com/t/${detail.id}")
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "分享 V2EX 主题"))
+                        },
+                        modifier = Modifier.testTag("topic_share_button")
+                    ) {
+                        Icon(Icons.Outlined.Share, contentDescription = "分享主题")
+                    }
+                }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.background
+            ),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .onSizeChanged { size ->
+                    if (size.height > 0) {
+                        topBarHeightPx = size.height.toFloat()
+                    }
+                }
+                .scrollHideTopBar(chromeState) { topBarHeightPx }
+                .background(MaterialTheme.colorScheme.background)
+        )
+
+        if (state.detail != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .onSizeChanged { size ->
+                        if (size.height > 0) {
+                            bottomBarHeightPx = size.height.toFloat()
+                        }
+                    }
+                    .scrollHideBottomBar(chromeState) { bottomBarHeightPx }
+            ) {
+                ReplyInputBar(
+                    isLoggedIn = isLoggedIn,
+                    replyInput = state.replyInput,
+                    isSubmitting = state.isSubmittingReply,
+                    onInputChange = viewModel::updateReplyInput,
+                    onSend = viewModel::submitReply,
+                    onLoginClick = onLoginClick
+                )
+            }
+        }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(
+                    bottom = if (state.detail != null) {
+                        with(density) { (bottomBarHeightPx * (1f - chromeState.collapseFraction)).toDp() }
+                    } else {
+                        0.dp
+                    }
+                )
+        )
     }
 
     // @Mention conversation tracking modal bottom sheet

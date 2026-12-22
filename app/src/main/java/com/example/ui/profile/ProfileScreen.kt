@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -41,30 +43,42 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.model.ThemeMode
 import com.example.data.model.UserSession
-import com.example.ui.components.AutoHideTopContainer
+import com.example.ui.components.ScrollChromeState
 import com.example.ui.components.UserAvatar
+import com.example.ui.components.isHeaderAreaExposed
+import com.example.ui.components.scrollHideTopBar
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(
     viewModel: ProfileViewModel,
-    chromeVisible: Boolean = true,
+    chromeState: ScrollChromeState,
+    isActive: Boolean = true,
+    bottomContentPadding: Dp = 0.dp,
     onLoginClick: () -> Unit,
     onOpenHistory: () -> Unit
 ) {
@@ -73,6 +87,22 @@ fun ProfileScreen(
     val history by viewModel.browseHistory.collectAsStateWithLifecycle()
     val cachedCount by viewModel.cachedTopicCount.collectAsStateWithLifecycle()
     val isCheckingIn by viewModel.isCheckingIn.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+    val density = LocalDensity.current
+
+    val defaultTopBarPx = with(density) { 64.dp.toPx() }
+    var topBarHeightPx by remember { mutableFloatStateOf(defaultTopBarPx) }
+    val topBarHeightDp = with(density) { topBarHeightPx.toDp() }
+
+    LaunchedEffect(isActive, topBarHeightPx) {
+        if (isActive) {
+            chromeState.updateMaxOffset(topBarHeightPx)
+            chromeState.isLockedExpanded = false
+            chromeState.isHeaderAreaExposedProvider = {
+                listState.isHeaderAreaExposed(topBarHeightPx)
+            }
+        }
+    }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -80,29 +110,23 @@ fun ProfileScreen(
         viewModel.setCheckInNotifications(granted)
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        AutoHideTopContainer(visible = chromeVisible) {
-            TopAppBar(
-                windowInsets = WindowInsets(0),
-                title = {
-                    Text(
-                        text = stringResource(R.string.nav_profile),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
-            )
-        }
-
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds()
+    ) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 720.dp),
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = topBarHeightDp + 16.dp,
+                    bottom = bottomContentPadding + 16.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 item(key = "account_card") {
@@ -266,6 +290,29 @@ fun ProfileScreen(
                 }
             }
         }
+
+        TopAppBar(
+            windowInsets = WindowInsets(0),
+            title = {
+                Text(
+                    text = stringResource(R.string.nav_profile),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.background
+            ),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .onSizeChanged { size ->
+                    if (size.height > 0) {
+                        topBarHeightPx = size.height.toFloat()
+                    }
+                }
+                .scrollHideTopBar(chromeState) { topBarHeightPx }
+                .background(MaterialTheme.colorScheme.background)
+        )
     }
 }
 

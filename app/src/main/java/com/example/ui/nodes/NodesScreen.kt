@@ -1,5 +1,6 @@
 package com.example.ui.nodes
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -38,101 +40,83 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.model.V2Node
-import com.example.ui.components.AutoHideTopContainer
+import com.example.ui.components.ScrollChromeState
+import com.example.ui.components.isHeaderAreaExposed
+import com.example.ui.components.scrollHideTopBar
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NodesScreen(
     viewModel: NodesViewModel,
-    chromeVisible: Boolean = true,
+    chromeState: ScrollChromeState,
+    isActive: Boolean = true,
+    bottomContentPadding: Dp = 0.dp,
     onNodeClick: (nodeName: String, nodeTitle: String) -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val favoriteSet = state.favoriteNodes.map { it.nodeName }.toSet()
+    val gridState = rememberLazyGridState()
+    val density = LocalDensity.current
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        AutoHideTopContainer(visible = chromeVisible || state.searchQuery.isNotBlank()) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                TopAppBar(
-                    windowInsets = WindowInsets(0),
-                    title = {
-                        Text(
-                            text = stringResource(R.string.nav_nodes),
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background
-                    )
-                )
+    val defaultTopBarPx = with(density) { 64.dp.toPx() }
+    val defaultTotalHeaderPx = with(density) { 184.dp.toPx() }
+    var topBarHeightPx by remember { mutableFloatStateOf(defaultTopBarPx) }
+    var totalHeaderHeightPx by remember { mutableFloatStateOf(defaultTotalHeaderPx) }
+    val totalHeaderHeightDp = with(density) { totalHeaderHeightPx.toDp() }
+    val shouldLockExpanded = state.searchQuery.isNotBlank() || state.filteredNodes.isEmpty()
+
+    LaunchedEffect(isActive, topBarHeightPx) {
+        if (isActive) {
+            chromeState.updateMaxOffset(topBarHeightPx)
+        }
+    }
+
+    LaunchedEffect(isActive, shouldLockExpanded, topBarHeightPx) {
+        if (isActive) {
+            chromeState.isLockedExpanded = shouldLockExpanded
+            chromeState.isHeaderAreaExposedProvider = {
+                gridState.isHeaderAreaExposed(topBarHeightPx)
             }
         }
+    }
 
-        OutlinedTextField(
-            value = state.searchQuery,
-            onValueChange = viewModel::updateQuery,
-            placeholder = { Text("筛选节点名称、英文标识或简介…") },
-            leadingIcon = {
-                Icon(Icons.Outlined.Search, contentDescription = "筛选节点")
-            },
-            trailingIcon = {
-                if (state.searchQuery.isNotBlank()) {
-                    IconButton(onClick = { viewModel.updateQuery("") }) {
-                        Icon(Icons.Filled.Close, contentDescription = "清空")
-                    }
-                }
-            },
-            singleLine = true,
-            shape = MaterialTheme.shapes.large,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .testTag("nodes_filter_input")
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(viewModel.categories) { cat ->
-                FilterChip(
-                    selected = state.selectedCategory == cat,
-                    onClick = { viewModel.updateCategory(cat) },
-                    label = { Text(cat) },
-                    modifier = Modifier.testTag("node_cat_$cat")
-                )
-            }
-        }
-
-        if (state.isLoading) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp)
-            )
-        }
-
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds()
+    ) {
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Adaptive(minSize = 168.dp),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = totalHeaderHeightDp + 12.dp,
+                bottom = bottomContentPadding + 16.dp
+            ),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.fillMaxSize()
         ) {
             if (state.favoriteNodes.isNotEmpty() && state.searchQuery.isBlank() && state.selectedCategory == "全部") {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -189,6 +173,85 @@ fun NodesScreen(
                     isFavorite = node.name in favoriteSet,
                     onClick = { onNodeClick(node.name, node.title) },
                     onToggleFavorite = { viewModel.toggleFavorite(node.name, node.title) }
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .onSizeChanged { size ->
+                    if (size.height > 0) {
+                        totalHeaderHeightPx = size.height.toFloat()
+                    }
+                }
+                .scrollHideTopBar(chromeState) { topBarHeightPx }
+                .background(MaterialTheme.colorScheme.background)
+                .padding(bottom = 4.dp)
+        ) {
+            TopAppBar(
+                windowInsets = WindowInsets(0),
+                title = {
+                    Text(
+                        text = stringResource(R.string.nav_nodes),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
+                modifier = Modifier.onSizeChanged { size ->
+                    if (size.height > 0) {
+                        topBarHeightPx = size.height.toFloat()
+                    }
+                }
+            )
+
+            OutlinedTextField(
+                value = state.searchQuery,
+                onValueChange = viewModel::updateQuery,
+                placeholder = { Text("筛选节点名称、英文标识或简介…") },
+                leadingIcon = {
+                    Icon(Icons.Outlined.Search, contentDescription = "筛选节点")
+                },
+                trailingIcon = {
+                    if (state.searchQuery.isNotBlank()) {
+                        IconButton(onClick = { viewModel.updateQuery("") }) {
+                            Icon(Icons.Filled.Close, contentDescription = "清空")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .testTag("nodes_filter_input")
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(viewModel.categories) { cat ->
+                    FilterChip(
+                        selected = state.selectedCategory == cat,
+                        onClick = { viewModel.updateCategory(cat) },
+                        label = { Text(cat) },
+                        modifier = Modifier.testTag("node_cat_$cat")
+                    )
+                }
+            }
+
+            if (state.isLoading) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
                 )
             }
         }

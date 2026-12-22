@@ -4,7 +4,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
@@ -26,17 +30,20 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.example.ui.components.AutoHideBottomContainer
-import com.example.ui.components.rememberAutoHideNestedScrollConnection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -51,6 +58,8 @@ import com.example.di.AppContainer
 import com.example.ui.auth.AuthViewModel
 import com.example.ui.auth.LoginScreen
 import com.example.ui.auth.WebLoginScreen
+import com.example.ui.components.rememberScrollChromeState
+import com.example.ui.components.scrollHideBottomBar
 import com.example.ui.compose.CreateTopicScreen
 import com.example.ui.compose.CreateTopicViewModel
 import com.example.ui.feed.ExploreScreen
@@ -145,18 +154,16 @@ fun V2ReaderApp(container: AppContainer) {
             dest.hasRoute<ProfileRoute>()
     } ?: true
 
-    var chromeVisible by remember { mutableStateOf(true) }
+    val chromeState = rememberScrollChromeState()
 
     LaunchedEffect(currentDestination?.route) {
-        chromeVisible = true
-    }
-
-    val autoHideConnection = rememberAutoHideNestedScrollConnection { visible ->
-        chromeVisible = visible
+        chromeState.isLockedExpanded = false
+        chromeState.isHeaderAreaExposedProvider = { false }
+        chromeState.expand(animate = true)
     }
 
     fun navigateTopLevel(route: Any) {
-        chromeVisible = true
+        chromeState.expand(animate = true)
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) {
                 saveState = true
@@ -166,43 +173,47 @@ fun V2ReaderApp(container: AppContainer) {
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val navBarsBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
+    val defaultBottomBarPx = with(density) { 80.dp.toPx() } + navBarsBottomPx
+    var measuredBottomBarPx by remember { mutableFloatStateOf(0f) }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds()
+    ) {
         val useNavRail = maxWidth >= 600.dp
+        val showBottomNav = isTopLevel && !useNavRail
+        val effectiveBottomBarPx = if (measuredBottomBarPx > 0.5f) measuredBottomBarPx else defaultBottomBarPx
+        val bottomOverlayPaddingDp = if (showBottomNav) {
+            with(density) { effectiveBottomBarPx.toDp() }
+        } else {
+            0.dp
+        }
 
         Scaffold(
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            contentWindowInsets = WindowInsets.safeDrawing,
-            bottomBar = {
-                if (isTopLevel && !useNavRail) {
-                    AutoHideBottomContainer(visible = chromeVisible) {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                        ) {
-                            topLevelItems.forEach { item ->
-                                val selected = currentDestination?.hasRoute(item.route::class) == true
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { navigateTopLevel(item.route) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                            contentDescription = stringResource(item.labelRes)
-                                        )
-                                    },
-                                    label = { Text(stringResource(item.labelRes)) },
-                                    modifier = Modifier.testTag(item.testTag)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            contentWindowInsets = WindowInsets.safeDrawing
         ) { innerPadding ->
+            val contentModifier = if (showBottomNav) {
+                // On top-level phone screens, let lists scroll full-bleed behind the sliding
+                // NavigationBar so hiding/showing the bar never resizes the viewport.
+                Modifier.padding(
+                    start = innerPadding.calculateStartPadding(layoutDirection),
+                    top = innerPadding.calculateTopPadding(),
+                    end = innerPadding.calculateEndPadding(layoutDirection),
+                    bottom = 0.dp
+                )
+            } else {
+                Modifier.padding(innerPadding)
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
-                    .then(if (isTopLevel) Modifier.nestedScroll(autoHideConnection) else Modifier)
+                    .then(contentModifier)
+                    .then(if (isTopLevel) Modifier.nestedScroll(chromeState.nestedScrollConnection) else Modifier)
             ) {
                 if (isTopLevel && useNavRail) {
                     NavigationRail(
@@ -236,8 +247,9 @@ fun V2ReaderApp(container: AppContainer) {
                                 viewModel = feedViewModel,
                                 session = session,
                                 isCheckingIn = isCheckingIn,
-                                chromeVisible = chromeVisible,
-                                onShowChrome = { chromeVisible = true },
+                                chromeState = chromeState,
+                                isActive = currentDestination?.hasRoute<ExploreRoute>() ?: true,
+                                bottomContentPadding = bottomOverlayPaddingDp,
                                 onTopicClick = { topic ->
                                     navController.navigate(
                                         TopicDetailRoute(topic.id, topic.title, topic.nodeTitle)
@@ -261,7 +273,9 @@ fun V2ReaderApp(container: AppContainer) {
                         composable<NodesRoute> {
                             NodesScreen(
                                 viewModel = nodesViewModel,
-                                chromeVisible = chromeVisible,
+                                chromeState = chromeState,
+                                isActive = currentDestination?.hasRoute<NodesRoute>() == true,
+                                bottomContentPadding = bottomOverlayPaddingDp,
                                 onNodeClick = { name, title ->
                                     navController.navigate(NodeTopicsRoute(name, title))
                                 }
@@ -271,7 +285,9 @@ fun V2ReaderApp(container: AppContainer) {
                         composable<SearchRoute> {
                             SearchScreen(
                                 viewModel = searchViewModel,
-                                chromeVisible = chromeVisible,
+                                chromeState = chromeState,
+                                isActive = currentDestination?.hasRoute<SearchRoute>() == true,
+                                bottomContentPadding = bottomOverlayPaddingDp,
                                 onTopicClick = { id, title, nodeTitle ->
                                     navController.navigate(TopicDetailRoute(id, title, nodeTitle))
                                 },
@@ -287,7 +303,9 @@ fun V2ReaderApp(container: AppContainer) {
                         composable<ProfileRoute> {
                             ProfileScreen(
                                 viewModel = profileViewModel,
-                                chromeVisible = chromeVisible,
+                                chromeState = chromeState,
+                                isActive = currentDestination?.hasRoute<ProfileRoute>() == true,
+                                bottomContentPadding = bottomOverlayPaddingDp,
                                 onLoginClick = { navController.navigate(LoginRoute) },
                                 onOpenHistory = { navController.navigate(BrowseHistoryRoute) }
                             )
@@ -435,5 +453,52 @@ fun V2ReaderApp(container: AppContainer) {
                 }
             }
         }
+
+        if (showBottomNav) {
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .onSizeChanged { size ->
+                        if (size.height > 0) {
+                            measuredBottomBarPx = size.height.toFloat()
+                        }
+                    }
+                    .scrollHideBottomBar(chromeState) { effectiveBottomBarPx }
+            ) {
+                topLevelItems.forEach { item ->
+                    val selected = currentDestination?.hasRoute(item.route::class) == true
+                    NavigationBarItem(
+                        selected = selected,
+                        onClick = { navigateTopLevel(item.route) },
+                        icon = {
+                            Icon(
+                                imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                contentDescription = stringResource(item.labelRes)
+                            )
+                        },
+                        label = { Text(stringResource(item.labelRes)) },
+                        modifier = Modifier.testTag(item.testTag)
+                    )
+                }
+            }
+        }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .then(
+                    if (showBottomNav) {
+                        Modifier.padding(
+                            bottom = with(density) {
+                                (effectiveBottomBarPx * (1f - chromeState.collapseFraction)).toDp()
+                            }
+                        )
+                    } else {
+                        Modifier.navigationBarsPadding()
+                    }
+                )
+        )
     }
 }

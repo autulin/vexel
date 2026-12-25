@@ -45,6 +45,57 @@ object V2exHtmlParser {
     private val ONCE_REGEX = Regex("once=(\\d+)")
     private val MENTION_REGEX = Regex("@([A-Za-z0-9_\\-]+)")
 
+    private val ONCE_JS_REGEX = Regex("""\bonce\s*[:=]\s*["']?(\d+)["']?""")
+    private val THANK_ONCE_REGEX = Regex("""thank(?:Topic|Reply)\(\s*\d+\s*,\s*['"](\d+)['"]\s*\)""")
+
+    fun isCloudflareChallenge(httpCode: Int, html: String): Boolean {
+        if (html.contains("cf-browser-verification", ignoreCase = true) ||
+            html.contains("/cdn-cgi/challenge-platform/", ignoreCase = true) ||
+            html.contains("cf-challenge", ignoreCase = true)
+        ) {
+            return true
+        }
+        if (httpCode == 403 || httpCode == 503) {
+            return html.contains("Just a moment", ignoreCase = true) ||
+                html.contains("Attention Required", ignoreCase = true) ||
+                html.contains("cloudflare", ignoreCase = true) ||
+                html.contains("Enable JavaScript and cookies to continue", ignoreCase = true)
+        }
+        return false
+    }
+
+    fun extractOnceToken(html: String): String? {
+        if (html.isBlank()) return null
+        val doc = Jsoup.parse(html, "https://www.v2ex.com")
+        return extractOnceToken(doc, html)
+    }
+
+    private fun extractOnceToken(doc: Document, rawHtml: String): String? {
+        return doc.selectFirst("form[action*=/t/] input[name=once]")?.attr("value")?.trim()?.takeIf { it.isNotBlank() }
+            ?: doc.selectFirst("input[name=once]")?.attr("value")?.trim()?.takeIf { it.isNotBlank() }
+            ?: ONCE_REGEX.find(rawHtml)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+            ?: ONCE_JS_REGEX.find(rawHtml)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+            ?: THANK_ONCE_REGEX.find(rawHtml)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+    }
+
+    fun isHtmlLoggedIn(html: String): Boolean {
+        if (html.isBlank()) return false
+        val doc = Jsoup.parse(html, "https://www.v2ex.com")
+        return doc.selectFirst("form[action*=/t/] textarea[name=content]") != null ||
+            doc.selectFirst("a[href*=/signout], a[onclick*=/signout]") != null ||
+            doc.selectFirst("#Rightbar .box span.bigger a[href^=/member/]") != null ||
+            doc.selectFirst("#Top .tools a[href^=/member/]") != null ||
+            doc.selectFirst("#Top a[href^=/member/]") != null
+    }
+
+    fun isHtmlExplicitlyLoggedOut(html: String): Boolean {
+        if (html.isBlank()) return false
+        val doc = Jsoup.parse(html, "https://www.v2ex.com")
+        val hasSignInLink = doc.selectFirst("#Top a[href^=/signin], #Rightbar a[href^=/signin], a[href=/signin]") != null
+        val hasMemberLink = doc.selectFirst("a[href*=/signout], a[onclick*=/signout], #Rightbar .box span.bigger a[href^=/member/], #Top a[href^=/member/]") != null
+        return hasSignInLink && !hasMemberLink
+    }
+
     fun normalizeUrl(raw: String?): String {
         val url = raw?.trim().orEmpty()
         return when {
@@ -57,15 +108,17 @@ object V2exHtmlParser {
 
     fun parseTabTopics(html: String): List<TopicSummary> {
         val doc = Jsoup.parse(html, "https://www.v2ex.com")
-        val items = doc.select("#Main .cell.item")
-        val source = if (items.isNotEmpty()) items else doc.select("#TopicsNode .cell")
+        val source = doc.select("#Main .cell.item")
+            .ifEmpty { doc.select(".box .cell.item, .cell.item") }
+            .ifEmpty { doc.select("#TopicsNode .cell") }
         return source.mapNotNull { cell -> parseTopicCell(cell) }
     }
 
     fun parseNodeTopics(html: String, fallbackNodeName: String, fallbackNodeTitle: String): List<TopicSummary> {
         val doc = Jsoup.parse(html, "https://www.v2ex.com")
-        val cells = doc.select("#TopicsNode .cell")
-        val list = if (cells.isNotEmpty()) cells else doc.select("#Main .cell.item")
+        val list = doc.select("#TopicsNode .cell")
+            .ifEmpty { doc.select("#Main .cell.item") }
+            .ifEmpty { doc.select(".box .cell.item, .box .cell") }
         return list.mapNotNull { cell ->
             parseTopicCell(cell, fallbackNodeName, fallbackNodeTitle)
         }
@@ -133,24 +186,46 @@ object V2exHtmlParser {
     private val STANDALONE_INT_REGEX = Regex("(?<!\\d)(\\d+)(?!\\d)")
 
     fun parseTopicDetail(topicId: Int, html: String, page: Int = 1): TopicDetail? {
+        if (html.isBlank()) return null
+        if (isCloudflareChallenge(200, html)) return null
         val doc = Jsoup.parse(html, "https://www.v2ex.com")
-        val header = doc.selectFirst("#Main .box .header")
-            ?: doc.selectFirst(".box .header")
-            ?: doc.selectFirst(".header")
+        if (doc.selectFirst("form[action*=/signin]") != null && doc.selectFirst(".topic_content") == null) {
+            return null
+        }
+        // Locate <h1> first so notice/announcement boxes before the topic box or mobile layout (.box .cell h1) never break parsing.
+        val titleEl = doc.selectFirst("#Main .box .header h1")
+            ?: doc.selectFirst(".box .header h1")
+            ?: doc.selectFirst("#Main .box h1")
+            ?: doc.selectFirst(".box .cell h1")
+            ?: doc.selectFirst(".box h1")
+            ?: doc.selectFirst("h1")?.takeIf {
+                doc.selectFirst("a[href^=/go/]") != null ||
+                    doc.selectFirst(".topic_content") != null ||
+                    doc.selectFirst("div[id^=r_]") != null
+            }
             ?: return null
-        val title = header.selectFirst("h1")?.text()?.trim().orEmpty()
+        val title = titleEl.text().trim()
         if (title.isBlank()) return null
+
+        val header = titleEl.closest(".header")
+            ?: titleEl.closest(".cell")
+            ?: titleEl.closest(".box")
+            ?: titleEl.parent()
+            ?: return null
 
         val avatar = normalizeUrl(header.selectFirst("img.avatar")?.attr("src"))
         val nodeAnchor = header.select("a[href^=/go/]").lastOrNull()
         val nodeName = nodeAnchor?.attr("href")?.let { NODE_NAME_REGEX.find(it)?.groupValues?.getOrNull(1) }.orEmpty()
         val nodeTitle = nodeAnchor?.text()?.trim().orEmpty().ifBlank { nodeName }
 
-        val authorAnchor = header.selectFirst("small.gray a[href^=/member/]")
+        val metaSmall = header.selectFirst("small.gray")
+            ?: header.selectFirst("small.fade")
+            ?: header.selectFirst("small")
+        val authorAnchor = metaSmall?.selectFirst("a[href^=/member/]")
             ?: header.selectFirst("a[href^=/member/]")
         val author = authorAnchor?.text()?.trim().orEmpty()
-        val grayText = header.selectFirst("small.gray")?.text().orEmpty()
-        val timeText = header.selectFirst("small.gray span[title]")?.text()?.trim()
+        val grayText = metaSmall?.text().orEmpty()
+        val timeText = metaSmall?.selectFirst("span[title]")?.text()?.trim()
             ?: extractTimeFromInfo(grayText)
         val clicksText = Regex("(\\d+\\s*次点击)").find(grayText)?.groupValues?.getOrNull(1).orEmpty()
 
@@ -227,8 +302,7 @@ object V2exHtmlParser {
         val normalPages = doc.select("a.page_normal, a.page_current").mapNotNull { it.text().trim().toIntOrNull() }
         val totalPages = maxOf(1, maxAttr ?: 1, normalPages.maxOrNull() ?: 1, page)
 
-        val onceToken = doc.selectFirst("input[name=once]")?.attr("value")?.takeIf { it.isNotBlank() }
-            ?: ONCE_REGEX.find(html)?.groupValues?.getOrNull(1)
+        val onceToken = extractOnceToken(doc, html)
 
         val favAnchor = doc.selectFirst("a[href*=/favorite/topic/], a[href*=/unfavorite/topic/]")
         val favHref = favAnchor?.attr("href").orEmpty()
@@ -519,6 +593,7 @@ object V2exHtmlParser {
 
         val memberAnchor = rightBox?.selectFirst("span.bigger a[href^=/member/]")
             ?: topTools?.selectFirst("a[href^=/member/]")
+            ?: doc.selectFirst("#Top a[href^=/member/]")
             ?: return null
 
         val username = memberAnchor.text().trim()

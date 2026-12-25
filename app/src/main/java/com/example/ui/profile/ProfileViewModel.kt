@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.BrowseHistoryEntity
 import com.example.data.local.PreferencesRepository
+import com.example.data.model.SessionExpiryNotice
 import com.example.data.model.ThemeMode
 import com.example.data.model.UserPreferences
 import com.example.data.model.UserSession
@@ -27,6 +28,9 @@ class ProfileViewModel(
 
     val session: StateFlow<UserSession> = authRepository.sessionFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSession())
+
+    val sessionExpiryNotice: StateFlow<SessionExpiryNotice?> = authRepository.sessionExpiryFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val preferences: StateFlow<UserPreferences> = preferencesRepository.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferences())
@@ -58,6 +62,9 @@ class ProfileViewModel(
 
     fun performAutoCheckInOnLaunch() {
         viewModelScope.launch {
+            val isHealthy = authRepository.verifySessionHealth()
+            if (!isHealthy) return@launch
+
             val prefs = preferencesRepository.getPreferences()
             if (!prefs.autoCheckInOnLaunch || !authRepository.hasAuthCookie()) return@launch
             if (prefs.lastCheckInDate == dailyCheckInManager.todayDateKey()) return@launch
@@ -70,6 +77,10 @@ class ProfileViewModel(
                 authRepository.refreshSession()
             }
         }
+    }
+
+    fun dismissSessionExpiryNotice() {
+        viewModelScope.launch { authRepository.dismissSessionExpiryNotice() }
     }
 
     fun setThemeMode(mode: ThemeMode) {

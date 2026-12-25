@@ -167,11 +167,18 @@ sealed interface AuthResult {
     data class Failure(val message: String, val needsCaptchaRefresh: Boolean = true) : AuthResult
 }
 
+data class SessionExpiryNotice(
+    val username: String = "",
+    val reason: String = "",
+    val detectedAt: Long = 0L
+)
+
 data class DailyCheckInResult(
     val success: Boolean,
     val alreadyClaimed: Boolean,
     val consecutiveDays: Int,
-    val message: String
+    val message: String,
+    val sessionExpired: Boolean = false
 )
 
 data class SearchResultItem(

@@ -27,6 +27,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Info
+import com.example.BuildConfig
 import com.example.ui.components.VexelIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,6 +42,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -64,6 +67,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.model.SessionExpiryNotice
 import com.example.data.model.ThemeMode
 import com.example.data.model.UserSession
 import com.example.ui.components.ScrollChromeState
@@ -83,6 +87,7 @@ fun ProfileScreen(
     onOpenHistory: () -> Unit
 ) {
     val session by viewModel.session.collectAsStateWithLifecycle()
+    val sessionExpiryNotice by viewModel.sessionExpiryNotice.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val history by viewModel.browseHistory.collectAsStateWithLifecycle()
     val cachedCount by viewModel.cachedTopicCount.collectAsStateWithLifecycle()
@@ -132,9 +137,11 @@ fun ProfileScreen(
                 item(key = "account_card") {
                     AccountHeroCard(
                         session = session,
+                        expiryNotice = sessionExpiryNotice,
                         lastCheckInSummary = prefs.lastCheckInSummary,
                         isCheckingIn = isCheckingIn,
                         onLoginClick = onLoginClick,
+                        onDismissExpiry = viewModel::dismissSessionExpiryNotice,
                         onCheckInClick = viewModel::performManualCheckIn,
                         onLogoutClick = viewModel::logout
                     )
@@ -182,8 +189,8 @@ fun ProfileScreen(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         SettingsToggleRow(
                             icon = VexelIcons.NotificationsActive,
-                            title = "后台签到成功提醒",
-                            subtitle = "仅在后台成功领取每日奖励时发送轻量通知",
+                            title = "后台签到与登录提醒",
+                            subtitle = "在后台领取每日奖励或检测到网页登录过期时发送通知提醒",
                             checked = prefs.checkInNotifications,
                             onCheckedChange = { enabled ->
                                 if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -288,6 +295,43 @@ fun ProfileScreen(
                         }
                     }
                 }
+
+                item(key = "about_section") {
+                    SectionCard(title = "关于") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                                .testTag("profile_version_row"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.app_name),
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = "当前安装版本",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.testTag("profile_version_text")
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -319,16 +363,25 @@ fun ProfileScreen(
 @Composable
 private fun AccountHeroCard(
     session: UserSession,
+    expiryNotice: SessionExpiryNotice?,
     lastCheckInSummary: String,
     isCheckingIn: Boolean,
     onLoginClick: () -> Unit,
+    onDismissExpiry: () -> Unit,
     onCheckInClick: () -> Unit,
     onLogoutClick: () -> Unit
 ) {
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = if (!session.isLoggedIn && expiryNotice != null) {
+                MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            }
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         if (!session.isLoggedIn) {
@@ -336,6 +389,56 @@ private fun AccountHeroCard(
                 modifier = Modifier.padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                if (expiryNotice != null) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_session_expired_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = VexelIcons.Security,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (expiryNotice.username.isNotBlank()) {
+                                        "账号 @${expiryNotice.username} 登录已过期"
+                                    } else {
+                                        "V2EX 网页登录已过期"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    text = expiryNotice.reason,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f)
+                                )
+                            }
+                            TextButton(
+                                onClick = onDismissExpiry,
+                                modifier = Modifier.testTag("profile_dismiss_expiry_button")
+                            ) {
+                                Text(
+                                    text = "忽略",
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+                    }
+                }
                 Image(
                     painter = painterResource(id = R.drawable.img_editorial_hero_1796534929846),
                     contentDescription = stringResource(R.string.cd_hero_art),
@@ -346,12 +449,12 @@ private fun AccountHeroCard(
                         .clip(MaterialTheme.shapes.medium)
                 )
                 Text(
-                    text = "登录你的 V2EX 账号",
+                    text = if (expiryNotice != null) "重新登录你的 V2EX 账号" else "登录你的 V2EX 账号",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "支持原生两步验证（2FA）与网页安全同步，解锁自动签到、发帖回复、收藏主题与关注列表。",
+                    text = "通过 V2EX 网页安全登录，完整支持两步验证（2FA）与人机校验，解锁自动签到、发帖回复、收藏主题与关注列表。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -363,7 +466,7 @@ private fun AccountHeroCard(
                         .height(48.dp)
                         .testTag("profile_login_button")
                 ) {
-                    Text("立即登录 / 两步验证")
+                    Text(if (expiryNotice != null) "重新网页登录" else "网页登录 V2EX")
                 }
             }
         } else {

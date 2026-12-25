@@ -257,13 +257,8 @@ class TopicDetailViewModel(
 
     fun thankTopic() {
         val detail = _uiState.value.detail ?: return
-        val once = detail.onceToken
-        if (once.isNullOrBlank()) {
-            _uiState.update { it.copy(feedbackMessage = "请先登录后再发送感谢") }
-            return
-        }
         viewModelScope.launch {
-            topicRepository.thankTopic(detail.id, once).fold(
+            topicRepository.thankTopic(detail.id, detail.onceToken).fold(
                 onSuccess = { refreshedOnce ->
                     _uiState.update {
                         it.copy(
@@ -284,14 +279,9 @@ class TopicDetailViewModel(
 
     fun thankReply(reply: TopicReply) {
         val detail = _uiState.value.detail ?: return
-        val once = detail.onceToken
-        if (once.isNullOrBlank()) {
-            _uiState.update { it.copy(feedbackMessage = "请先登录后再感谢回复") }
-            return
-        }
         if (reply.isThanked) return
         viewModelScope.launch {
-            topicRepository.thankReply(detail.id, reply.id, once).fold(
+            topicRepository.thankReply(detail.id, reply.id, detail.onceToken).fold(
                 onSuccess = { refreshedOnce ->
                     _uiState.update { state ->
                         val updatedReplies = state.detail?.replies?.map { r ->
@@ -316,10 +306,6 @@ class TopicDetailViewModel(
     fun toggleFavorite() {
         val detail = _uiState.value.detail ?: return
         val token = detail.favoriteToken ?: detail.onceToken
-        if (token.isNullOrBlank()) {
-            _uiState.update { it.copy(feedbackMessage = "请先登录后再收藏主题") }
-            return
-        }
         viewModelScope.launch {
             topicRepository.toggleFavoriteTopic(detail.id, detail.isFavorited, token).fold(
                 onSuccess = { nowFav ->

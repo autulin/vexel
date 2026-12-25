@@ -220,4 +220,84 @@ class V2exHtmlParserTest {
         assertEquals("3 小时前", profile.replies[0].replyTimeText)
         assertEquals("感谢反馈，已经在优化中。", profile.replies[0].replyContent)
     }
+
+    @Test
+    fun parseTopicDetail_handlesMobileHtmlAndPrecedingNoticeBox() {
+        val mobileHtml = """
+            <html><body>
+              <div id="Top"><a href="/member/autulin">autulin</a></div>
+              <div class="box">
+                <div class="header">系统公告</div>
+                <div class="cell">欢迎来到 V2EX</div>
+              </div>
+              <div class="box">
+                <div class="cell">
+                  <a href="/go/mbp">MacBook Pro</a>
+                  <h1>2026 年底，还有人用 intel 的 mac 吗</h1>
+                  <small class="fade"><a href="/member/2G">2G</a> · 20 小时前 · 1234 次点击</small>
+                </div>
+                <div class="cell"><div class="topic_content">新款 mac 已经出到了 m6。</div></div>
+              </div>
+              <div class="box">
+                <div id="r_5001" class="cell">
+                  <span class="no">1</span>
+                  <strong><a href="/member/fengci" class="dark">fengci</a></strong>
+                  <span class="fade small">20 小时前</span>
+                  <div class="reply_content">+1 还是黑苹果</div>
+                </div>
+              </div>
+              <div class="box">
+                <form method="post" action="/t/112233">
+                  <textarea name="content"></textarea>
+                  <input type="hidden" value="87654" name="once" />
+                </form>
+              </div>
+            </body></html>
+        """.trimIndent()
+
+        val detail = V2exHtmlParser.parseTopicDetail(topicId = 112233, html = mobileHtml)
+        assertNotNull(detail)
+        assertEquals("2026 年底，还有人用 intel 的 mac 吗", detail!!.title)
+        assertEquals("2G", detail.author)
+        assertEquals("mbp", detail.nodeName)
+        assertEquals("MacBook Pro", detail.nodeTitle)
+        assertEquals("87654", detail.onceToken)
+        assertEquals(1, detail.replies.size)
+        assertTrue(V2exHtmlParser.isHtmlLoggedIn(mobileHtml))
+        assertFalse(V2exHtmlParser.isHtmlExplicitlyLoggedOut(mobileHtml))
+    }
+
+    @Test
+    fun cloudflareAndSignInPages_areRejectedAndOnceExtractionWorks() {
+        val cfHtml = """
+            <html><head><title>Just a moment...</title></head>
+            <body><h1>www.v2ex.com</h1><div id="cf-browser-verification">Checking your browser</div></body></html>
+        """.trimIndent()
+        assertTrue(V2exHtmlParser.isCloudflareChallenge(403, cfHtml))
+        assertEquals(null, V2exHtmlParser.parseTopicDetail(topicId = 112233, html = cfHtml))
+
+        val signInHtml = """
+            <html><body>
+              <div id="Top"><a href="/signin">登录</a></div>
+              <div class="box">
+                <div class="header"><h1>V2EX › 登录</h1></div>
+                <form method="post" action="/signin">
+                  <input type="hidden" name="once" value="11111" />
+                </form>
+              </div>
+            </body></html>
+        """.trimIndent()
+        assertEquals(null, V2exHtmlParser.parseTopicDetail(topicId = 112233, html = signInHtml))
+        assertTrue(V2exHtmlParser.isHtmlExplicitlyLoggedOut(signInHtml))
+        assertFalse(V2exHtmlParser.isHtmlLoggedIn(signInHtml))
+
+        val homeLoggedInHtml = """
+            <html><body>
+              <div id="Top"><a href="/member/autulin">autulin</a> <a href="#;" onclick="if (confirm('确定要从 V2EX 登出？')) { location.href= '/signout?once=65432'; }">登出</a></div>
+            </body></html>
+        """.trimIndent()
+        assertEquals("65432", V2exHtmlParser.extractOnceToken(homeLoggedInHtml))
+        assertTrue(V2exHtmlParser.isHtmlLoggedIn(homeLoggedInHtml))
+        assertFalse(V2exHtmlParser.isHtmlExplicitlyLoggedOut(homeLoggedInHtml))
+    }
 }

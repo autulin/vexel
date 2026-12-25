@@ -26,8 +26,8 @@
     <string name="cd_avatar">用户头像</string>
     <string name="cd_captcha">图形验证码，点击刷新</string>
     <string name="cd_close_lightbox">关闭图片预览</string>
-    <string name="checkin_channel_name">每日自动签到</string>
-    <string name="checkin_channel_desc">每日后台自动领取 V2EX 登录奖励的通知</string>
+    <string name="checkin_channel_name">每日签到与登录提醒</string>
+    <string name="checkin_channel_desc">每日后台自动领取 V2EX 登录奖励及网页登录过期提醒</string>
     <string name="badge_hot_reply">热评</string>
     <string name="notice_partial_api_no_thanks">当前通过公开接口加载（不含感谢数），热门已按提及热度排序</string>
     <string name="notice_popular_by_mentions">当前页暂无获赞回复，已按讨论提及热度排序</string>

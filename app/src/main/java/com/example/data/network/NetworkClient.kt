@@ -21,9 +21,11 @@ object NetworkClient {
             val isApiRequest = path.startsWith("/api/")
             val isAssetRequest = path.startsWith("/_captcha") || path.startsWith("/static/")
             val req = original.newBuilder()
-                .header("User-Agent", DESKTOP_USER_AGENT)
                 .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
                 .apply {
+                    if (original.header("User-Agent") == null) {
+                        header("User-Agent", DESKTOP_USER_AGENT)
+                    }
                     if (original.header("Accept") == null) {
                         when {
                             isApiRequest -> header("Accept", "application/json, text/plain, */*")

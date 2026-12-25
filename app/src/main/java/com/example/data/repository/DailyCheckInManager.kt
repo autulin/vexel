@@ -25,7 +25,9 @@ class DailyCheckInManager(
     private val context: Context,
     private val okHttpClient: OkHttpClient,
     private val cookieJar: PersistentCookieJar,
-    private val preferencesRepository: PreferencesRepository
+    private val preferencesRepository: PreferencesRepository,
+    private val webViewUserAgentProvider: () -> String? = { null },
+    private val onSessionExpired: (suspend (String) -> Unit)? = null
 ) {
 
     companion object {
@@ -37,14 +39,59 @@ class DailyCheckInManager(
         return formatter.format(Date())
     }
 
+    private fun executeGet(url: String, referer: String? = null, userAgent: String? = null): Triple<Int, String, String> {
+        val builder = Request.Builder().url(url).get()
+        if (!referer.isNullOrBlank()) builder.header("Referer", referer)
+        if (!userAgent.isNullOrBlank()) builder.header("User-Agent", userAgent)
+        return okHttpClient.newCall(builder.build()).execute().use { resp ->
+            Triple(resp.code, resp.request.url.toString(), resp.body?.string().orEmpty())
+        }
+    }
+
+    private fun executeGetWithFallback(url: String, referer: String? = null): Triple<Int, String, String> {
+        val initialUa = if (cookieJar.hasCloudflareClearance()) {
+            webViewUserAgentProvider()?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        var res = executeGet(url, referer, initialUa)
+        if (V2exHtmlParser.isCloudflareChallenge(res.first, res.third)) {
+            cookieJar.importFromWebView()
+            val webUa = webViewUserAgentProvider()?.takeIf { it.isNotBlank() }
+            if (webUa != null) {
+                val altUa = if (initialUa == null) webUa else null
+                val retry = executeGet(url, referer, altUa)
+                if (!V2exHtmlParser.isCloudflareChallenge(retry.first, retry.third)) {
+                    return retry
+                }
+                res = retry
+            }
+        }
+        return res
+    }
+
     suspend fun performDailyCheckIn(force: Boolean = false): DailyCheckInResult = withContext(Dispatchers.IO) {
         if (!cookieJar.hasAuthCookie()) {
-            return@withContext DailyCheckInResult(
-                success = false,
-                alreadyClaimed = false,
-                consecutiveDays = 0,
-                message = "请先登录 V2EX 账号后再进行签到"
-            )
+            cookieJar.importFromWebView()
+            if (!cookieJar.hasAuthCookie()) {
+                val storedSession = preferencesRepository.getSession()
+                if (storedSession.isLoggedIn) {
+                    onSessionExpired?.invoke("本地登录凭证已过期")
+                    return@withContext DailyCheckInResult(
+                        success = false,
+                        alreadyClaimed = false,
+                        consecutiveDays = 0,
+                        message = "网页登录已过期，请重新登录",
+                        sessionExpired = true
+                    )
+                }
+                return@withContext DailyCheckInResult(
+                    success = false,
+                    alreadyClaimed = false,
+                    consecutiveDays = 0,
+                    message = "请先登录 V2EX 账号后再进行签到"
+                )
+            }
         }
 
         val today = todayDateKey()
@@ -59,21 +106,40 @@ class DailyCheckInManager(
         }
 
         try {
-            val missionReq = Request.Builder()
-                .url("${NetworkClient.V2EX_BASE_URL}mission/daily")
-                .get()
-                .build()
+            var (code, missionUrl, missionHtml) = executeGetWithFallback("${NetworkClient.V2EX_BASE_URL}mission/daily")
 
-            val (missionUrl, missionHtml) = okHttpClient.newCall(missionReq).execute().use { resp ->
-                resp.request.url.toString() to resp.body?.string().orEmpty()
-            }
-
-            if (missionUrl.contains("/signin")) {
+            if (V2exHtmlParser.isCloudflareChallenge(code, missionHtml)) {
                 return@withContext DailyCheckInResult(
                     success = false,
                     alreadyClaimed = false,
                     consecutiveDays = 0,
-                    message = "登录会话已过期，请重新登录"
+                    message = "触发了 Cloudflare 验证，请打开网页登录页同步验证后再试"
+                )
+            }
+
+            if (missionUrl.contains("/signin") ||
+                missionUrl.contains("/2fa") ||
+                V2exHtmlParser.isHtmlExplicitlyLoggedOut(missionHtml)
+            ) {
+                if (cookieJar.importFromWebView()) {
+                    val retry = executeGetWithFallback("${NetworkClient.V2EX_BASE_URL}mission/daily")
+                    code = retry.first
+                    missionUrl = retry.second
+                    missionHtml = retry.third
+                }
+            }
+
+            if (missionUrl.contains("/signin") ||
+                missionUrl.contains("/2fa") ||
+                V2exHtmlParser.isHtmlExplicitlyLoggedOut(missionHtml)
+            ) {
+                onSessionExpired?.invoke("每日签到时检测到网页登录已过期")
+                return@withContext DailyCheckInResult(
+                    success = false,
+                    alreadyClaimed = false,
+                    consecutiveDays = 0,
+                    message = "网页登录已过期，请重新登录",
+                    sessionExpired = true
                 )
             }
 
@@ -99,15 +165,10 @@ class DailyCheckInManager(
                 )
             }
 
-            val redeemReq = Request.Builder()
-                .url("https://www.v2ex.com$redeemPath")
-                .header("Referer", "${NetworkClient.V2EX_BASE_URL}mission/daily")
-                .get()
-                .build()
-
-            val redeemHtml = okHttpClient.newCall(redeemReq).execute().use { resp ->
-                resp.body?.string().orEmpty()
-            }
+            val (_, _, redeemHtml) = executeGetWithFallback(
+                url = "https://www.v2ex.com$redeemPath",
+                referer = "${NetworkClient.V2EX_BASE_URL}mission/daily"
+            )
 
             val afterParsed = V2exHtmlParser.parseDailyMission(redeemHtml)
             val days = maxOf(afterParsed.consecutiveDays, parsed.consecutiveDays)

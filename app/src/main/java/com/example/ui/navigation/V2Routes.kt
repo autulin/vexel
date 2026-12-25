@@ -28,9 +28,6 @@ data class NodeTopicsRoute(
 )
 
 @Serializable
-data object LoginRoute
-
-@Serializable
 data object WebLoginRoute
 
 @Serializable

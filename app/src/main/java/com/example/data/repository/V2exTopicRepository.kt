@@ -16,6 +16,7 @@ import com.example.data.model.TopicSummary
 import com.example.data.model.V2Node
 import com.example.data.model.V2Tab
 import com.example.data.network.NetworkClient
+import com.example.data.network.PersistentCookieJar
 import com.example.data.network.V2ApiTopicDto
 import com.example.data.network.V2exHtmlParser
 import com.example.data.network.V2exPublicApiService
@@ -38,16 +39,29 @@ data class CachedResult<T>(
 
 class V2exTopicRepository(
     private val okHttpClient: OkHttpClient,
+    private val cookieJar: PersistentCookieJar,
     private val publicApi: V2exPublicApiService,
     private val topicCacheDao: TopicCacheDao,
     private val historyDao: HistoryDao,
-    private val favoriteNodeDao: FavoriteNodeDao
+    private val favoriteNodeDao: FavoriteNodeDao,
+    private val webViewUserAgentProvider: () -> String? = { null },
+    private val onSessionExpired: (suspend (String) -> Unit)? = null
 ) {
+
+    private data class V2exHttpResponse(
+        val code: Int,
+        val isSuccessful: Boolean,
+        val finalUrl: String,
+        val body: String
+    )
 
     private val json = Json { ignoreUnknownKeys = true }
 
     @Volatile
     private var cachedNodes: List<V2Node> = emptyList()
+
+    @Volatile
+    private var preferWebViewUa: Boolean = false
 
     private val fallbackCuratedNodes = listOf(
         V2Node(12, "qna", "问与答", "一个更好的世界需要你持续地提出好问题。", 210000, "社区"),
@@ -70,6 +84,159 @@ class V2exTopicRepository(
         V2Node(1017, "ai", "人工智能", "LLM、深度学习与前沿 AI 讨论。", 9000, "技术")
     )
 
+    private fun Request.Builder.applyUserAgent(userAgent: String?): Request.Builder {
+        if (!userAgent.isNullOrBlank()) {
+            header("User-Agent", userAgent)
+        }
+        return this
+    }
+
+    private fun executeSingleRequest(
+        buildRequest: (userAgent: String?) -> Request,
+        userAgent: String?
+    ): V2exHttpResponse {
+        return okHttpClient.newCall(buildRequest(userAgent)).execute().use { resp ->
+            V2exHttpResponse(
+                code = resp.code,
+                isSuccessful = resp.isSuccessful,
+                finalUrl = resp.request.url.toString(),
+                body = resp.body?.string().orEmpty()
+            )
+        }
+    }
+
+    private fun executeV2exRequest(
+        buildRequest: (userAgent: String?) -> Request
+    ): V2exHttpResponse {
+        // Only resolve WebView User-Agent lazily when cf_clearance is present or Cloudflare challenges us.
+        val initialUa = if (preferWebViewUa || cookieJar.hasCloudflareClearance()) {
+            webViewUserAgentProvider()?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+
+        var response = executeSingleRequest(buildRequest, initialUa)
+
+        if (V2exHtmlParser.isCloudflareChallenge(response.code, response.body)) {
+            val syncedNewCookies = cookieJar.importFromWebView()
+            val webUa = webViewUserAgentProvider()?.takeIf { it.isNotBlank() }
+            if (webUa != null) {
+                val altUa = if (initialUa == null) webUa else null
+                val retry = executeSingleRequest(buildRequest, altUa)
+                if (!V2exHtmlParser.isCloudflareChallenge(retry.code, retry.body)) {
+                    preferWebViewUa = altUa != null
+                    return retry
+                }
+                response = retry
+            }
+            if (syncedNewCookies) {
+                val retryUa = webUa
+                val retry = executeSingleRequest(buildRequest, retryUa)
+                if (!V2exHtmlParser.isCloudflareChallenge(retry.code, retry.body)) {
+                    preferWebViewUa = retryUa != null
+                    return retry
+                }
+                response = retry
+            }
+        }
+
+        if (response.finalUrl.contains("/signin") && cookieJar.importFromWebView()) {
+            response = executeSingleRequest(buildRequest, initialUa)
+        }
+
+        return response
+    }
+
+    private suspend fun notifySessionExpiredAndThrow(reason: String, message: String): Nothing {
+        onSessionExpired?.invoke(reason)
+        throw IllegalStateException(message)
+    }
+
+    private suspend fun resolveOnceToken(
+        topicId: Int,
+        cachedOnce: String?,
+        actionLabel: String
+    ): String {
+        cachedOnce?.trim()?.takeIf { it.isNotBlank() }?.let { return it }
+
+        // Ensure any freshly updated WebView cookies (e.g. cf_clearance / A2) are synced first.
+        cookieJar.importFromWebView()
+
+        val topicUrl = "${NetworkClient.V2EX_BASE_URL}t/$topicId"
+        val topicResp = executeV2exRequest { ua ->
+            Request.Builder().url(topicUrl).get().applyUserAgent(ua).build()
+        }
+
+        if (V2exHtmlParser.isCloudflareChallenge(topicResp.code, topicResp.body)) {
+            throw IllegalStateException("触发了 Cloudflare 安全验证，请点击「去登录」通过网页同步验证后再试")
+        }
+
+        V2exHtmlParser.extractOnceToken(topicResp.body)?.let { return it }
+
+        if (topicResp.finalUrl.contains("/signin") ||
+            topicResp.finalUrl.contains("/2fa") ||
+            V2exHtmlParser.isHtmlExplicitlyLoggedOut(topicResp.body)
+        ) {
+            notifySessionExpiredAndThrow(
+                reason = "${actionLabel}时检测到网页登录已过期",
+                message = "V2EX 网页登录已过期，请重新登录账号"
+            )
+        }
+
+        val topicProblem = V2exHtmlParser.parseProblemMessage(topicResp.body)
+        if (!topicProblem.isNullOrBlank()) {
+            throw IllegalStateException(topicProblem)
+        }
+
+        if (actionLabel == "发表回复" && (
+                topicResp.body.contains("无法回复") ||
+                    topicResp.body.contains("主题已被锁定") ||
+                    topicResp.body.contains("已关闭回复") ||
+                    topicResp.body.contains("cannot be replied", ignoreCase = true)
+                )
+        ) {
+            throw IllegalStateException("该主题已关闭或锁定，当前无法回复")
+        }
+
+        // V2EX once tokens are session-scoped; if the topic page omitted the form/token,
+        // try extracting the session's active once token from the home page or /write.
+        if (V2exHtmlParser.isHtmlLoggedIn(topicResp.body) || cookieJar.hasAuthCookie()) {
+            val fallbackUrls = listOf(
+                NetworkClient.V2EX_BASE_URL,
+                "${NetworkClient.V2EX_BASE_URL}write"
+            )
+            for (fallbackUrl in fallbackUrls) {
+                val resp = runCatching {
+                    executeV2exRequest { ua ->
+                        Request.Builder().url(fallbackUrl).get().applyUserAgent(ua).build()
+                    }
+                }.getOrNull() ?: continue
+
+                if (V2exHtmlParser.isCloudflareChallenge(resp.code, resp.body)) {
+                    throw IllegalStateException("触发了 Cloudflare 安全验证，请点击「去登录」通过网页同步验证后再试")
+                }
+                if (resp.finalUrl.contains("/signin") ||
+                    resp.finalUrl.contains("/2fa") ||
+                    V2exHtmlParser.isHtmlExplicitlyLoggedOut(resp.body)
+                ) {
+                    notifySessionExpiredAndThrow(
+                        reason = "${actionLabel}时检测到网页登录已过期",
+                        message = "V2EX 网页登录已过期，请重新登录账号"
+                    )
+                }
+                V2exHtmlParser.extractOnceToken(resp.body)?.let { return it }
+            }
+        }
+
+        if (!cookieJar.hasAuthCookie()) {
+            notifySessionExpiredAndThrow(
+                reason = "本地登录凭证已失效",
+                message = "请先登录 V2EX 账号后再$actionLabel"
+            )
+        }
+        throw IllegalStateException("未能获取到操作凭证（HTTP ${topicResp.code}），请点击「去登录」重新同步网页会话")
+    }
+
     suspend fun getCachedTabTopics(tabKey: String): List<TopicSummary> = withContext(Dispatchers.IO) {
         topicCacheDao.getTabTopics(tabKey).map { it.toDomain() }
     }
@@ -81,9 +248,13 @@ class V2exTopicRepository(
             } else {
                 "${NetworkClient.V2EX_BASE_URL}?tab=${tab.key}"
             }
-            val request = Request.Builder().url(url).get().build()
-            val html = okHttpClient.newCall(request).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+            val resp = executeV2exRequest { ua ->
+                Request.Builder().url(url).get().applyUserAgent(ua).build()
+            }
+            val html = if (resp.isSuccessful && !V2exHtmlParser.isCloudflareChallenge(resp.code, resp.body)) {
+                resp.body
+            } else {
+                ""
             }
 
             var topics = V2exHtmlParser.parseTabTopics(html)
@@ -126,8 +297,13 @@ class V2exTopicRepository(
         val cacheKey = "node:$nodeName"
         try {
             val url = "${NetworkClient.V2EX_BASE_URL}go/$nodeName?p=$page"
-            val html = okHttpClient.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+            val resp = executeV2exRequest { ua ->
+                Request.Builder().url(url).get().applyUserAgent(ua).build()
+            }
+            val html = if (resp.isSuccessful && !V2exHtmlParser.isCloudflareChallenge(resp.code, resp.body)) {
+                resp.body
+            } else {
+                ""
             }
             var topics = V2exHtmlParser.parseNodeTopics(html, nodeName, nodeTitle)
             if (topics.isEmpty() && page == 1) {
@@ -169,8 +345,13 @@ class V2exTopicRepository(
             } else {
                 "${NetworkClient.V2EX_BASE_URL}t/$topicId?p=$page"
             }
-            val html = okHttpClient.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+            val resp = executeV2exRequest { ua ->
+                Request.Builder().url(url).get().applyUserAgent(ua).build()
+            }
+            val html = if (resp.isSuccessful && !V2exHtmlParser.isCloudflareChallenge(resp.code, resp.body)) {
+                resp.body
+            } else {
+                ""
             }
 
             var detail = V2exHtmlParser.parseTopicDetail(topicId, html, page)
@@ -336,91 +517,219 @@ class V2exTopicRepository(
 
     suspend fun postReply(topicId: Int, content: String, once: String?): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val activeOnce = once?.takeIf { it.isNotBlank() }
-                ?: fetchTopicDetail(topicId).getOrNull()?.onceToken
-                ?: throw IllegalStateException("请先登录 V2EX 账号后再发表回复")
+            val trimmedContent = content.trim()
+            val usedCachedOnce = !once.isNullOrBlank()
+            val activeOnce = resolveOnceToken(topicId, once, "发表回复")
 
-            val form = FormBody.Builder()
-                .add("content", content.trim())
-                .add("once", activeOnce)
-                .build()
+            fun sendReplyRequest(token: String): V2exHttpResponse {
+                val form = FormBody.Builder()
+                    .add("content", trimmedContent)
+                    .add("once", token)
+                    .build()
+                return executeV2exRequest { ua ->
+                    Request.Builder()
+                        .url("${NetworkClient.V2EX_BASE_URL}t/$topicId")
+                        .header("Referer", "${NetworkClient.V2EX_BASE_URL}t/$topicId")
+                        .header("Origin", "https://www.v2ex.com")
+                        .applyUserAgent(ua)
+                        .post(form)
+                        .build()
+                }
+            }
 
-            val request = Request.Builder()
-                .url("${NetworkClient.V2EX_BASE_URL}t/$topicId")
-                .header("Referer", "${NetworkClient.V2EX_BASE_URL}t/$topicId")
-                .header("Origin", "https://www.v2ex.com")
-                .post(form)
-                .build()
+            var resp = sendReplyRequest(activeOnce)
+            if (V2exHtmlParser.isCloudflareChallenge(resp.code, resp.body)) {
+                throw IllegalStateException("触发了 Cloudflare 安全验证，请点击「去登录」通过网页同步验证后再试")
+            }
+            if (resp.finalUrl.contains("/signin") || resp.finalUrl.contains("/2fa")) {
+                notifySessionExpiredAndThrow("发表回复时检测到网页登录已失效", "V2EX 网页登录已失效，请重新登录")
+            }
 
-            okHttpClient.newCall(request).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (resp.request.url.toString().contains("/signin")) {
-                    throw IllegalStateException("登录已失效，请重新登录")
+            var problem = V2exHtmlParser.parseProblemMessage(resp.body)
+            val mightBeStaleOnce = usedCachedOnce && (
+                !resp.isSuccessful ||
+                    (!problem.isNullOrBlank() && (
+                        problem.contains("once", ignoreCase = true) ||
+                            problem.contains("验证") ||
+                            problem.contains("过期") ||
+                            problem.contains("提交") ||
+                            problem.contains("CSRF", ignoreCase = true)
+                        ))
+                )
+
+            if (mightBeStaleOnce) {
+                val freshOnce = V2exHtmlParser.extractOnceToken(resp.body)
+                    ?.takeIf { it != activeOnce }
+                    ?: runCatching { resolveOnceToken(topicId, null, "发表回复") }.getOrNull()
+                if (!freshOnce.isNullOrBlank() && freshOnce != activeOnce) {
+                    resp = sendReplyRequest(freshOnce)
+                    if (V2exHtmlParser.isCloudflareChallenge(resp.code, resp.body)) {
+                        throw IllegalStateException("触发了 Cloudflare 安全验证，请点击「去登录」通过网页同步验证后再试")
+                    }
+                    if (resp.finalUrl.contains("/signin") || resp.finalUrl.contains("/2fa")) {
+                        notifySessionExpiredAndThrow("发表回复时检测到网页登录已失效", "V2EX 网页登录已失效，请重新登录")
+                    }
+                    problem = V2exHtmlParser.parseProblemMessage(resp.body)
                 }
-                val problem = V2exHtmlParser.parseProblemMessage(body)
-                if (!problem.isNullOrBlank()) {
-                    throw IllegalStateException(problem)
-                }
-                if (!resp.isSuccessful) {
-                    throw IllegalStateException("回复发送失败 (${resp.code})")
-                }
+            }
+
+            if (!problem.isNullOrBlank()) {
+                throw IllegalStateException(problem)
+            }
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("回复发送失败 (${resp.code})")
             }
         }
     }
 
-    suspend fun thankReply(topicId: Int, replyId: Long, once: String): Result<String?> = withContext(Dispatchers.IO) {
+    suspend fun thankReply(topicId: Int, replyId: Long, once: String?): Result<String?> = withContext(Dispatchers.IO) {
         runCatching {
-            val request = Request.Builder()
-                .url("${NetworkClient.V2EX_BASE_URL}thank/reply/$replyId?once=$once")
-                .header("Referer", "${NetworkClient.V2EX_BASE_URL}t/$topicId")
-                .header("Origin", "https://www.v2ex.com")
-                .header("X-Requested-With", "XMLHttpRequest")
-                .header("Accept", "application/json, text/javascript, */*; q=0.01")
-                .post(FormBody.Builder().build())
-                .build()
-            okHttpClient.newCall(request).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) throw IllegalStateException("感谢操作失败 (${resp.code})")
-                if (body.contains("\"success\":false", ignoreCase = true) ||
-                    body.contains("\"success\": false", ignoreCase = true)
-                ) {
-                    throw IllegalStateException("感谢操作未成功，请确认余额或登录状态")
+            val usedCachedOnce = !once.isNullOrBlank()
+            val activeOnce = resolveOnceToken(topicId, once, "发送感谢")
+
+            fun sendThank(token: String): V2exHttpResponse {
+                return executeV2exRequest { ua ->
+                    Request.Builder()
+                        .url("${NetworkClient.V2EX_BASE_URL}thank/reply/$replyId?once=$token")
+                        .header("Referer", "${NetworkClient.V2EX_BASE_URL}t/$topicId")
+                        .header("Origin", "https://www.v2ex.com")
+                        .header("X-Requested-With", "XMLHttpRequest")
+                        .header("Accept", "application/json, text/javascript, */*; q=0.01")
+                        .applyUserAgent(ua)
+                        .post(FormBody.Builder().build())
+                        .build()
                 }
-                Regex("\"once\"\\s*:\\s*\"?(\\d+)\"?").find(body)?.groupValues?.getOrNull(1)
             }
+
+            var resp = sendThank(activeOnce)
+            if (V2exHtmlParser.isCloudflareChallenge(resp.code, resp.body)) {
+                throw IllegalStateException("触发了 Cloudflare 安全验证，请点击「去登录」通过网页同步验证后再试")
+            }
+            if (resp.finalUrl.contains("/signin") || resp.finalUrl.contains("/2fa")) {
+                notifySessionExpiredAndThrow("发送感谢时检测到网页登录已失效", "V2EX 网页登录已失效，请重新登录")
+            }
+
+            val firstFailed = !resp.isSuccessful ||
+                resp.body.contains("\"success\":false", ignoreCase = true) ||
+                resp.body.contains("\"success\": false", ignoreCase = true)
+
+            if (firstFailed && usedCachedOnce) {
+                val freshOnce = runCatching { resolveOnceToken(topicId, null, "发送感谢") }.getOrNull()
+                if (!freshOnce.isNullOrBlank() && freshOnce != activeOnce) {
+                    resp = sendThank(freshOnce)
+                    if (V2exHtmlParser.isCloudflareChallenge(resp.code, resp.body)) {
+                        throw IllegalStateException("触发了 Cloudflare 安全验证，请点击「去登录」通过网页同步验证后再试")
+                    }
+                    if (resp.finalUrl.contains("/signin") || resp.finalUrl.contains("/2fa")) {
+                        notifySessionExpiredAndThrow("发送感谢时检测到网页登录已失效", "V2EX 网页登录已失效，请重新登录")
+                    }
+                }
+            }
+
+            if (!resp.isSuccessful) throw IllegalStateException("感谢操作失败 (${resp.code})")
+            if (resp.body.contains("\"success\":false", ignoreCase = true) ||
+                resp.body.contains("\"success\": false", ignoreCase = true)
+            ) {
+                throw IllegalStateException("感谢操作未成功，请确认余额或登录状态")
+            }
+            Regex("\"once\"\\s*:\\s*\"?(\\d+)\"?").find(resp.body)?.groupValues?.getOrNull(1)
         }
     }
 
-    suspend fun thankTopic(topicId: Int, once: String): Result<String?> = withContext(Dispatchers.IO) {
+    suspend fun thankTopic(topicId: Int, once: String?): Result<String?> = withContext(Dispatchers.IO) {
         runCatching {
-            val request = Request.Builder()
-                .url("${NetworkClient.V2EX_BASE_URL}thank/topic/$topicId?once=$once")
-                .header("Referer", "${NetworkClient.V2EX_BASE_URL}t/$topicId")
-                .header("Origin", "https://www.v2ex.com")
-                .header("X-Requested-With", "XMLHttpRequest")
-                .header("Accept", "application/json, text/javascript, */*; q=0.01")
-                .post(FormBody.Builder().build())
-                .build()
-            okHttpClient.newCall(request).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) throw IllegalStateException("感谢主题失败 (${resp.code})")
-                Regex("\"once\"\\s*:\\s*\"?(\\d+)\"?").find(body)?.groupValues?.getOrNull(1)
+            val usedCachedOnce = !once.isNullOrBlank()
+            val activeOnce = resolveOnceToken(topicId, once, "发送感谢")
+
+            fun sendThank(token: String): V2exHttpResponse {
+                return executeV2exRequest { ua ->
+                    Request.Builder()
+                        .url("${NetworkClient.V2EX_BASE_URL}thank/topic/$topicId?once=$token")
+                        .header("Referer", "${NetworkClient.V2EX_BASE_URL}t/$topicId")
+                        .header("Origin", "https://www.v2ex.com")
+                        .header("X-Requested-With", "XMLHttpRequest")
+                        .header("Accept", "application/json, text/javascript, */*; q=0.01")
+                        .applyUserAgent(ua)
+                        .post(FormBody.Builder().build())
+                        .build()
+                }
             }
+
+            var resp = sendThank(activeOnce)
+            if (V2exHtmlParser.isCloudflareChallenge(resp.code, resp.body)) {
+                throw IllegalStateException("触发了 Cloudflare 安全验证，请点击「去登录」通过网页同步验证后再试")
+            }
+            if (resp.finalUrl.contains("/signin") || resp.finalUrl.contains("/2fa")) {
+                notifySessionExpiredAndThrow("感谢主题时检测到网页登录已失效", "V2EX 网页登录已失效，请重新登录")
+            }
+
+            val firstFailed = !resp.isSuccessful ||
+                resp.body.contains("\"success\":false", ignoreCase = true) ||
+                resp.body.contains("\"success\": false", ignoreCase = true)
+
+            if (firstFailed && usedCachedOnce) {
+                val freshOnce = runCatching { resolveOnceToken(topicId, null, "发送感谢") }.getOrNull()
+                if (!freshOnce.isNullOrBlank() && freshOnce != activeOnce) {
+                    resp = sendThank(freshOnce)
+                    if (V2exHtmlParser.isCloudflareChallenge(resp.code, resp.body)) {
+                        throw IllegalStateException("触发了 Cloudflare 安全验证，请点击「去登录」通过网页同步验证后再试")
+                    }
+                    if (resp.finalUrl.contains("/signin") || resp.finalUrl.contains("/2fa")) {
+                        notifySessionExpiredAndThrow("感谢主题时检测到网页登录已失效", "V2EX 网页登录已失效，请重新登录")
+                    }
+                }
+            }
+
+            if (!resp.isSuccessful) throw IllegalStateException("感谢主题失败 (${resp.code})")
+            if (resp.body.contains("\"success\":false", ignoreCase = true) ||
+                resp.body.contains("\"success\": false", ignoreCase = true)
+            ) {
+                throw IllegalStateException("感谢主题未成功，请确认余额或登录状态")
+            }
+            Regex("\"once\"\\s*:\\s*\"?(\\d+)\"?").find(resp.body)?.groupValues?.getOrNull(1)
         }
     }
 
-    suspend fun toggleFavoriteTopic(topicId: Int, currentlyFavorited: Boolean, token: String): Result<Boolean> =
+    suspend fun toggleFavoriteTopic(topicId: Int, currentlyFavorited: Boolean, token: String?): Result<Boolean> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val action = if (currentlyFavorited) "unfavorite" else "favorite"
-                val request = Request.Builder()
-                    .url("${NetworkClient.V2EX_BASE_URL}$action/topic/$topicId?once=$token")
-                    .header("Referer", "${NetworkClient.V2EX_BASE_URL}t/$topicId")
-                    .get()
-                    .build()
-                okHttpClient.newCall(request).execute().use { resp ->
-                    if (!resp.isSuccessful) throw IllegalStateException("收藏操作失败 (${resp.code})")
+                val usedCachedToken = !token.isNullOrBlank()
+                val activeToken = resolveOnceToken(topicId, token, "收藏主题")
+
+                fun sendFavorite(onceValue: String): V2exHttpResponse {
+                    return executeV2exRequest { ua ->
+                        Request.Builder()
+                            .url("${NetworkClient.V2EX_BASE_URL}$action/topic/$topicId?once=$onceValue")
+                            .header("Referer", "${NetworkClient.V2EX_BASE_URL}t/$topicId")
+                            .applyUserAgent(ua)
+                            .get()
+                            .build()
+                    }
                 }
+
+                var resp = sendFavorite(activeToken)
+                if (V2exHtmlParser.isCloudflareChallenge(resp.code, resp.body)) {
+                    throw IllegalStateException("触发了 Cloudflare 安全验证，请点击「去登录」通过网页同步验证后再试")
+                }
+                if (resp.finalUrl.contains("/signin") || resp.finalUrl.contains("/2fa")) {
+                    notifySessionExpiredAndThrow("收藏操作时检测到网页登录已失效", "V2EX 网页登录已失效，请重新登录")
+                }
+
+                if (!resp.isSuccessful && usedCachedToken) {
+                    val freshToken = runCatching { resolveOnceToken(topicId, null, "收藏主题") }.getOrNull()
+                    if (!freshToken.isNullOrBlank() && freshToken != activeToken) {
+                        resp = sendFavorite(freshToken)
+                        if (V2exHtmlParser.isCloudflareChallenge(resp.code, resp.body)) {
+                            throw IllegalStateException("触发了 Cloudflare 安全验证，请点击「去登录」通过网页同步验证后再试")
+                        }
+                        if (resp.finalUrl.contains("/signin") || resp.finalUrl.contains("/2fa")) {
+                            notifySessionExpiredAndThrow("收藏操作时检测到网页登录已失效", "V2EX 网页登录已失效，请重新登录")
+                        }
+                    }
+                }
+
+                if (!resp.isSuccessful) throw IllegalStateException("收藏操作失败 (${resp.code})")
                 !currentlyFavorited
             }
         }
@@ -432,19 +741,21 @@ class V2exTopicRepository(
         syntax: String = "markdown"
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            val getReq = Request.Builder()
-                .url("${NetworkClient.V2EX_BASE_URL}write?node=$nodeName")
-                .get()
-                .build()
-
-            val (getUrl, getHtml) = okHttpClient.newCall(getReq).execute().use { resp ->
-                resp.request.url.toString() to resp.body?.string().orEmpty()
+            val getResp = executeV2exRequest { ua ->
+                Request.Builder()
+                    .url("${NetworkClient.V2EX_BASE_URL}write?node=$nodeName")
+                    .applyUserAgent(ua)
+                    .get()
+                    .build()
             }
-            if (getUrl.contains("/signin")) {
-                throw IllegalStateException("请先登录 V2EX 账号后再发布主题")
+            if (V2exHtmlParser.isCloudflareChallenge(getResp.code, getResp.body)) {
+                throw IllegalStateException("触发了 Cloudflare 安全验证，请先通过网页登录同步验证后再试")
+            }
+            if (getResp.finalUrl.contains("/signin") || getResp.finalUrl.contains("/2fa")) {
+                notifySessionExpiredAndThrow("发布主题时检测到网页登录已失效", "V2EX 网页登录已失效，请重新登录")
             }
 
-            val writeForm = V2exHtmlParser.parseWriteForm(getHtml)
+            val writeForm = V2exHtmlParser.parseWriteForm(getResp.body)
                 ?: throw IllegalStateException("无法获取发帖令牌，请确认账号已登录且具备发帖权限")
 
             val syntaxVal = if (syntax == "markdown") "markdown" else "default"
@@ -456,22 +767,21 @@ class V2exTopicRepository(
                 .add("once", writeForm.once)
                 .build()
 
-            val postReq = Request.Builder()
-                .url("${NetworkClient.V2EX_BASE_URL}write")
-                .header("Referer", "${NetworkClient.V2EX_BASE_URL}write")
-                .header("Origin", "https://www.v2ex.com")
-                .post(formBody)
-                .build()
-
-            val (finalUrl, respHtml) = okHttpClient.newCall(postReq).execute().use { resp ->
-                resp.request.url.toString() to resp.body?.string().orEmpty()
+            val postResp = executeV2exRequest { ua ->
+                Request.Builder()
+                    .url("${NetworkClient.V2EX_BASE_URL}write")
+                    .header("Referer", "${NetworkClient.V2EX_BASE_URL}write")
+                    .header("Origin", "https://www.v2ex.com")
+                    .applyUserAgent(ua)
+                    .post(formBody)
+                    .build()
             }
 
-            val newId = Regex("/t/(\\d+)").find(finalUrl)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val newId = Regex("/t/(\\d+)").find(postResp.finalUrl)?.groupValues?.getOrNull(1)?.toIntOrNull()
             if (newId != null) {
                 newId
             } else {
-                val problem = V2exHtmlParser.parseProblemMessage(respHtml)
+                val problem = V2exHtmlParser.parseProblemMessage(postResp.body)
                     ?: "发布失败，请检查标题、节点名称或发帖频率限制"
                 throw IllegalStateException(problem)
             }
@@ -505,8 +815,13 @@ class V2exTopicRepository(
         }
         try {
             val url = "${NetworkClient.V2EX_BASE_URL}member/$cleanUsername"
-            val html = okHttpClient.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+            val resp = executeV2exRequest { ua ->
+                Request.Builder().url(url).applyUserAgent(ua).get().build()
+            }
+            val html = if (resp.isSuccessful && !V2exHtmlParser.isCloudflareChallenge(resp.code, resp.body)) {
+                resp.body
+            } else {
+                ""
             }
             val parsed = if (html.isNotBlank()) {
                 V2exHtmlParser.parseMemberProfile(cleanUsername, html)
@@ -548,15 +863,16 @@ class V2exTopicRepository(
     suspend fun toggleFollowMember(username: String, followPath: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val targetUrl = V2exHtmlParser.normalizeUrl(followPath)
-            val request = Request.Builder()
-                .url(targetUrl)
-                .header("Referer", "${NetworkClient.V2EX_BASE_URL}member/$username")
-                .get()
-                .build()
-            okHttpClient.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    throw IllegalStateException("关注操作失败 (${resp.code})")
-                }
+            val resp = executeV2exRequest { ua ->
+                Request.Builder()
+                    .url(targetUrl)
+                    .header("Referer", "${NetworkClient.V2EX_BASE_URL}member/$username")
+                    .applyUserAgent(ua)
+                    .get()
+                    .build()
+            }
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("关注操作失败 (${resp.code})")
             }
         }
     }

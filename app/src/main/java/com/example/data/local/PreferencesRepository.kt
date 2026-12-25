@@ -7,8 +7,10 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.SessionExpiryNotice
 import com.example.data.model.StoredCookie
 import com.example.data.model.ThemeMode
 import com.example.data.model.UserPreferences
@@ -42,6 +44,10 @@ class PreferencesRepository(private val context: Context) {
         val BRONZE = intPreferencesKey("session_bronze")
         val CONSECUTIVE_DAYS = intPreferencesKey("session_consecutive_days")
         val CHECKED_IN_TODAY = booleanPreferencesKey("session_checked_in_today")
+        val SESSION_EXPIRED_USERNAME = stringPreferencesKey("session_expired_username")
+        val SESSION_EXPIRED_REASON = stringPreferencesKey("session_expired_reason")
+        val SESSION_EXPIRED_AT = longPreferencesKey("session_expired_at")
+        val WEBVIEW_USER_AGENT = stringPreferencesKey("webview_user_agent")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -75,7 +81,22 @@ class PreferencesRepository(private val context: Context) {
         )
     }
 
+    val sessionExpiryFlow: Flow<SessionExpiryNotice?> = context.dataStore.data.map { prefs ->
+        val reason = prefs[Keys.SESSION_EXPIRED_REASON].orEmpty()
+        if (reason.isBlank()) {
+            null
+        } else {
+            SessionExpiryNotice(
+                username = prefs[Keys.SESSION_EXPIRED_USERNAME].orEmpty(),
+                reason = reason,
+                detectedAt = prefs[Keys.SESSION_EXPIRED_AT] ?: 0L
+            )
+        }
+    }
+
     suspend fun getPreferences(): UserPreferences = preferencesFlow.first()
+
+    suspend fun getSession(): UserSession = sessionFlow.first()
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
@@ -119,14 +140,40 @@ class PreferencesRepository(private val context: Context) {
     suspend fun saveUserSession(session: UserSession) {
         context.dataStore.edit {
             it[Keys.USERNAME] = session.username
-            it[Keys.AVATAR_URL] = session.avatarUrl
-            it[Keys.GOLD] = session.gold
-            it[Keys.SILVER] = session.silver
-            it[Keys.BRONZE] = session.bronze
+            if (session.avatarUrl.isNotBlank()) {
+                it[Keys.AVATAR_URL] = session.avatarUrl
+            }
+            if (session.gold > 0 || session.silver > 0 || session.bronze > 0) {
+                it[Keys.GOLD] = session.gold
+                it[Keys.SILVER] = session.silver
+                it[Keys.BRONZE] = session.bronze
+            }
             if (session.consecutiveDays > 0) {
                 it[Keys.CONSECUTIVE_DAYS] = session.consecutiveDays
             }
             it[Keys.CHECKED_IN_TODAY] = session.checkedInToday
+            it.remove(Keys.SESSION_EXPIRED_USERNAME)
+            it.remove(Keys.SESSION_EXPIRED_REASON)
+            it.remove(Keys.SESSION_EXPIRED_AT)
+        }
+    }
+
+    suspend fun markSessionExpired(username: String, reason: String) {
+        context.dataStore.edit {
+            it.remove(Keys.USERNAME)
+            it.remove(Keys.CHECKED_IN_TODAY)
+            it.remove(Keys.COOKIES_JSON)
+            it[Keys.SESSION_EXPIRED_USERNAME] = username
+            it[Keys.SESSION_EXPIRED_REASON] = reason
+            it[Keys.SESSION_EXPIRED_AT] = System.currentTimeMillis()
+        }
+    }
+
+    suspend fun clearSessionExpired() {
+        context.dataStore.edit {
+            it.remove(Keys.SESSION_EXPIRED_USERNAME)
+            it.remove(Keys.SESSION_EXPIRED_REASON)
+            it.remove(Keys.SESSION_EXPIRED_AT)
         }
     }
 
@@ -142,6 +189,9 @@ class PreferencesRepository(private val context: Context) {
             it.remove(Keys.LAST_CHECKIN_DATE)
             it.remove(Keys.LAST_CHECKIN_SUMMARY)
             it.remove(Keys.COOKIES_JSON)
+            it.remove(Keys.SESSION_EXPIRED_USERNAME)
+            it.remove(Keys.SESSION_EXPIRED_REASON)
+            it.remove(Keys.SESSION_EXPIRED_AT)
         }
     }
 
@@ -154,5 +204,13 @@ class PreferencesRepository(private val context: Context) {
         val raw = context.dataStore.data.first()[Keys.COOKIES_JSON].orEmpty()
         if (raw.isBlank()) return emptyList()
         return runCatching { json.decodeFromString<List<StoredCookie>>(raw) }.getOrDefault(emptyList())
+    }
+
+    suspend fun saveWebViewUserAgent(userAgent: String) {
+        context.dataStore.edit { it[Keys.WEBVIEW_USER_AGENT] = userAgent }
+    }
+
+    suspend fun loadWebViewUserAgent(): String? {
+        return context.dataStore.data.first()[Keys.WEBVIEW_USER_AGENT]?.takeIf { it.isNotBlank() }
     }
 }

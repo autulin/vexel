@@ -23,13 +23,21 @@ class PersistentCookieJar(
     @Volatile
     private var loaded = false
 
+    @Volatile
+    private var webViewActiveInProcess = false
+
+    fun markWebViewActive() {
+        webViewActiveInProcess = true
+    }
+
     private fun ensureLoaded() {
         if (loaded) return
         synchronized(this) {
             if (loaded) return
             val stored = runBlocking(Dispatchers.IO) { preferencesRepository.loadCookies() }
             val now = System.currentTimeMillis()
-            stored.filter { it.expiresAt > now }.forEach { sc ->
+            var hadDuplicates = false
+            stored.filter { it.expiresAt > now && it.value.isNotEmpty() }.forEach { sc ->
                 val builder = Cookie.Builder()
                     .name(sc.name)
                     .value(sc.value)
@@ -40,10 +48,16 @@ class PersistentCookieJar(
                 if (sc.httpOnly) builder.httpOnly()
                 val cookie = runCatching { builder.build() }.getOrNull()
                 if (cookie != null) {
+                    if (removeSiblingDomainDuplicates(cookie)) {
+                        hadDuplicates = true
+                    }
                     cookieStore[cookieKey(cookie)] = cookie
                 }
             }
             loaded = true
+            if (hadDuplicates) {
+                persistAsync()
+            }
         }
     }
 
@@ -55,7 +69,9 @@ class PersistentCookieJar(
             val key = cookieKey(cookie)
             if (cookie.expiresAt < now || cookie.value.isEmpty()) {
                 if (cookieStore.remove(key) != null) changed = true
+                if (removeSiblingDomainDuplicates(cookie)) changed = true
             } else {
+                removeSiblingDomainDuplicates(cookie)
                 cookieStore[key] = cookie
                 changed = true
             }
@@ -68,20 +84,32 @@ class PersistentCookieJar(
     override fun loadForRequest(url: HttpUrl): List<Cookie> {
         ensureLoaded()
         val now = System.currentTimeMillis()
-        val valid = mutableListOf<Cookie>()
+        val matched = mutableListOf<Cookie>()
         val expiredKeys = mutableListOf<String>()
         cookieStore.forEach { (key, cookie) ->
             if (cookie.expiresAt < now) {
                 expiredKeys.add(key)
             } else if (cookie.matches(url)) {
-                valid.add(cookie)
+                matched.add(cookie)
             }
         }
         if (expiredKeys.isNotEmpty()) {
             expiredKeys.forEach { cookieStore.remove(it) }
             persistAsync()
         }
-        return valid
+        // Deduplicate by cookie name so stale sibling-domain cookies (e.g. v2ex.com vs www.v2ex.com)
+        // are never sent twice in the same Cookie header.
+        val deduped = LinkedHashMap<String, Cookie>(matched.size)
+        matched.forEach { cookie ->
+            val existing = deduped[cookie.name]
+            if (existing == null ||
+                (cookie.hostOnly && !existing.hostOnly) ||
+                (cookie.domain.length > existing.domain.length)
+            ) {
+                deduped[cookie.name] = cookie
+            }
+        }
+        return deduped.values.toList()
     }
 
     fun hasAuthCookie(): Boolean {
@@ -92,17 +120,46 @@ class PersistentCookieJar(
         }
     }
 
-    fun importFromWebView(url: String = "https://www.v2ex.com") {
+    fun hasCloudflareClearance(): Boolean {
         ensureLoaded()
-        val rawHeader = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull() ?: return
-        if (rawHeader.isBlank()) return
+        val now = System.currentTimeMillis()
+        return cookieStore.values.any { cookie ->
+            cookie.name == "cf_clearance" && cookie.value.isNotBlank() && cookie.expiresAt > now
+        }
+    }
+
+    fun importFromWebView(url: String = "https://www.v2ex.com", force: Boolean = false): Boolean {
+        if (!force && !webViewActiveInProcess) return false
+        ensureLoaded()
+        val urlsToCheck = linkedSetOf(url, "https://www.v2ex.com", "https://v2ex.com")
+        val parsedPairs = LinkedHashMap<String, String>()
+        urlsToCheck.forEach { target ->
+            val rawHeader = runCatching { CookieManager.getInstance().getCookie(target) }.getOrNull()
+            if (!rawHeader.isNullOrBlank()) {
+                rawHeader.split(";").map { it.trim() }.filter { it.contains("=") }.forEach { pair ->
+                    val idx = pair.indexOf('=')
+                    val name = pair.substring(0, idx).trim()
+                    val value = pair.substring(idx + 1).trim()
+                    if (name.isNotBlank() && value.isNotBlank()) {
+                        // Avoid forcing mobile view cookie when importing into OkHttp.
+                        if (name.equals("V2EX_VIEW", ignoreCase = true) && value.equals("mobile", ignoreCase = true)) {
+                            return@forEach
+                        }
+                        parsedPairs[name] = value
+                    }
+                }
+            }
+        }
+        if (parsedPairs.isEmpty()) return false
+
         val oneYearFromNow = System.currentTimeMillis() + 365L * 24L * 3600L * 1000L
-        rawHeader.split(";").map { it.trim() }.filter { it.contains("=") }.forEach { pair ->
-            val idx = pair.indexOf('=')
-            val name = pair.substring(0, idx).trim()
-            val value = pair.substring(idx + 1).trim()
-            if (name.isNotBlank() && value.isNotBlank()) {
-                val cookie = Cookie.Builder()
+        var changed = false
+        parsedPairs.forEach { (name, value) ->
+            val existingSameValue = cookieStore.values.any {
+                it.name == name && it.value == value && it.domain.endsWith("v2ex.com")
+            }
+            val cookie = runCatching {
+                Cookie.Builder()
                     .name(name)
                     .value(value)
                     .domain("v2ex.com")
@@ -110,10 +167,18 @@ class PersistentCookieJar(
                     .expiresAt(oneYearFromNow)
                     .secure()
                     .build()
-                cookieStore[cookieKey(cookie)] = cookie
+            }.getOrNull() ?: return@forEach
+
+            val removedDup = removeSiblingDomainDuplicates(cookie)
+            val prev = cookieStore.put(cookieKey(cookie), cookie)
+            if (!existingSameValue || removedDup || prev == null || prev.value != value) {
+                changed = true
             }
         }
-        persistAsync()
+        if (changed) {
+            persistAsync()
+        }
+        return changed
     }
 
     fun clearAll() {
@@ -126,6 +191,25 @@ class PersistentCookieJar(
         scope.launch {
             preferencesRepository.saveCookies(emptyList())
         }
+    }
+
+    private fun removeSiblingDomainDuplicates(cookie: Cookie): Boolean {
+        if (!cookie.domain.endsWith("v2ex.com")) return false
+        var removed = false
+        val iterator = cookieStore.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            val existing = entry.value
+            if (existing.name == cookie.name &&
+                existing.path == cookie.path &&
+                existing.domain.endsWith("v2ex.com") &&
+                existing.domain != cookie.domain
+            ) {
+                iterator.remove()
+                removed = true
+            }
+        }
+        return removed
     }
 
     private fun persistAsync() {

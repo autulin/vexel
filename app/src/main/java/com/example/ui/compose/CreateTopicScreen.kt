@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -74,8 +75,10 @@ fun CreateTopicScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0),
         topBar = {
             TopAppBar(
+                windowInsets = WindowInsets(0),
                 title = { Text("发布新主题") },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("compose_back_button")) {
@@ -130,8 +133,8 @@ fun CreateTopicScreen(
             ) {
                 EditorialEmptyState(
                     title = "登录后即可发布新主题",
-                    subtitle = "发布 V2EX 主题需要验证账号会话与动态发布令牌，支持原生登录与两步验证。",
-                    actionLabel = stringResource(R.string.action_login),
+                    subtitle = "发布 V2EX 主题需要登录账号会话，支持网页安全登录与两步验证。",
+                    actionLabel = stringResource(R.string.action_web_login),
                     onAction = onLoginClick
                 )
             }
